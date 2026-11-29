@@ -23,6 +23,8 @@ if (
   exit 1
 fi
 install_termux --print >"$temporary/preview"
+cmp "$temporary/preview" <(bash "$root/scripts/install.sh" --source "$root" --profile termux --print)
+cmp "$temporary/preview" <(cd "$temporary" && DOTFILES_SOURCE_OVERRIDE='' bash -s -- --source "$root" --profile termux --print <"$root/scripts/install.sh")
 [[ ! -e "$HOME/.ssh" ]]
 [[ ! -e "$HOME/.config" ]]
 install_termux

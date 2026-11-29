@@ -5,11 +5,13 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+import yaml
 
 ROOT = (
     Path(sys.argv.pop(1)).resolve()
@@ -62,6 +64,47 @@ class RegistryTests(unittest.TestCase):
             self.assertFalse(
                 set(entry.get("optional_commands", [])) & set(entry["commands"])
             )
+        self.assertIn("languages", entries["cloud"]["dependencies"])
+        core_slices = {
+            "core.bubblewrap",
+            "core.jq",
+            "core.yq",
+            "core.zoxide",
+            "core.direnv",
+            "core.git-delta",
+            "core.hyperfine",
+            "core.duf",
+        }
+        self.assertTrue(core_slices <= set(entries["core"]["manifest"]))
+        self.assertTrue(
+            ({"core.github_cli"} | core_slices) <= set(entries["terminal"]["exclude"])
+        )
+        self.assertIn("bwrap", entries["core"]["commands"])
+        self.assertFalse(
+            {"rg", "fdfind", "batcat", "btop"} & set(entries["core"]["commands"])
+        )
+        self.assertTrue(
+            {"rg", "fdfind", "batcat", "btop", "trip"}
+            <= set(entries["terminal"]["commands"])
+        )
+        self.assertTrue({"cloudflared", "usql"} <= set(entries["cloud"]["commands"]))
+
+    def test_chezmoi_fallback_version_matches_manifest(self):
+        expected = yaml.safe_load((ROOT / "packages.yaml").read_text())["bootstrap"][
+            "chezmoi"
+        ]
+        install_match = re.search(
+            r'install_chezmoi_fallback\(\)\s*\{\s*local version="\$\{DOTFILES_CHEZMOI_VERSION:-([^}]+)\}"',
+            (ROOT / "scripts/install.sh").read_text(),
+        )
+        helper_match = re.search(
+            r'VERSION="\$\{DOTFILES_CHEZMOI_VERSION:-\$\(package_version bootstrap chezmoi ([^)]+)\)\}"',
+            (ROOT / "scripts/install-chezmoi.sh").read_text(),
+        )
+        self.assertIsNotNone(install_match)
+        self.assertIsNotNone(helper_match)
+        self.assertEqual(install_match.group(1), expected)
+        self.assertEqual(helper_match.group(1), expected)
 
     def test_standalone_and_file_backed_plans_match(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -78,10 +121,12 @@ class RegistryTests(unittest.TestCase):
             selections += [
                 [],
                 ["--with=ai,tmux,media"],
+                ["--with=cloud"],
                 ["--with", "history"],
                 ["--full", "--without=cloud,vscode"],
                 ["--sections=media,core,ai"],
                 ["--with=ai", "--without=languages"],
+                ["--with=cloud", "--without=languages"],
                 ["--sections=no-such-section"],
             ]
             for arguments in selections:

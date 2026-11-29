@@ -184,4 +184,98 @@ awk '/^run_stage\(\)/ { block = 1 } /^bootstrap_download\(\)/ { block = 0 } bloc
   grep -Fq '[1/6] fixture' "$temporary/stage-output"
   [[ -f "$CHECKPOINT_DIR/fixture.done" ]]
 )
+
+# Unsupported OSes must fail before acquiring locks or running sudo/apt-get/chezmoi.
+mkdir -p "$temporary/os-bin"
+for canary in sudo apt-get chezmoi; do
+  cat >"$temporary/os-bin/$canary" <<'EOF'
+#!/usr/bin/env bash
+printf '%s %s\n' "$0" "$*" >>"${OS_CANARY_LOG}"
+exit 99
+EOF
+  chmod 755 "$temporary/os-bin/$canary"
+done
+printf 'ID=debian\nVERSION_ID="12"\n' >"$temporary/debian-os-release"
+printf 'ID=ubuntu\nVERSION_ID="22.04"\n' >"$temporary/ubuntu22-os-release"
+export OS_CANARY_LOG="$temporary/os-canary.log"
+for release_file in "$temporary/debian-os-release" "$temporary/ubuntu22-os-release"; do
+  for mode in file stdin; do
+    os_home="$temporary/os-home-$mode-$(basename "$release_file")"
+    os_state="$temporary/os-state-$mode-$(basename "$release_file")"
+    set +e
+    if [[ "$mode" == file ]]; then
+      os_out="$(
+        HOME="$os_home" DOTFILES_STATE_DIR="$os_state" \
+          DOTFILES_ALLOW_UNSUPPORTED=0 DOTFILES_OS_RELEASE_FILE="$release_file" \
+          DOTFILES_LOG=0 DOTFILES_COLOR=never \
+          PATH="$temporary/os-bin:$PATH" \
+          "$INSTALL" --source "$DOTFILES_DIR" --profile minimal --yes --no-doctor 2>&1
+      )"
+    else
+      os_out="$(
+        cd "$temporary"
+        HOME="$os_home" DOTFILES_STATE_DIR="$os_state" DOTFILES_SOURCE_OVERRIDE='' \
+          DOTFILES_ALLOW_UNSUPPORTED=0 DOTFILES_OS_RELEASE_FILE="$release_file" \
+          DOTFILES_LOG=0 DOTFILES_COLOR=never \
+          PATH="$temporary/os-bin:$PATH" \
+          bash -s -- --profile minimal --yes --no-doctor <"$INSTALL" 2>&1
+      )"
+    fi
+    os_status=$?
+    set -e
+    [[ "$os_status" -ne 0 ]] || {
+      printf 'Unsupported OS unexpectedly succeeded (%s, %s)\n' "$mode" "$release_file" >&2
+      exit 1
+    }
+    grep -Fq 'Unsupported platform' <<<"$os_out"
+    [[ ! -e "$OS_CANARY_LOG" ]]
+    [[ ! -e "$os_state/runs" ]]
+  done
+done
+
+# Standalone install_chezmoi_fallback cleans temp dirs and records ledger/stamp.
+awk '/^install_chezmoi_fallback\(\)/ { block = 1 } /^stage_prerequisites\(\)/ { block = 0 } block' \
+  "$INSTALL" >"$temporary/chezmoi-fallback.sh"
+expected_cz="$(awk '/^bootstrap:$/ { inside = 1; next } inside && $1 == "chezmoi:" { gsub(/"/, "", $2); print $2; exit }' "$DOTFILES_DIR/packages.yaml")"
+arch_cz="$(uname -m)"
+[[ "$arch_cz" != x86_64 ]] || arch_cz=amd64
+[[ "$arch_cz" != aarch64 ]] || arch_cz=arm64
+mkdir -p "$temporary/cz-fixture" "$temporary/cz-home" "$temporary/cz-state" "$temporary/cz-tmp"
+printf '#!/bin/sh\necho "chezmoi version %s"\n' "$expected_cz" >"$temporary/cz-fixture/chezmoi"
+chmod 755 "$temporary/cz-fixture/chezmoi"
+tar -czf "$temporary/cz-fixture/chezmoi_${expected_cz}_linux_${arch_cz}.tar.gz" -C "$temporary/cz-fixture" chezmoi
+good_sha="$(sha256sum "$temporary/cz-fixture/chezmoi_${expected_cz}_linux_${arch_cz}.tar.gz" | awk '{print $1}')"
+printf '%s  chezmoi_%s_linux_%s.tar.gz\n' "$good_sha" "$expected_cz" "$arch_cz" >"$temporary/cz-fixture/checksums.txt"
+(
+  export HOME="$temporary/cz-home"
+  export DOTFILES_STATE_DIR="$temporary/cz-state"
+  export DOTFILES_SOURCE_DIR="$DOTFILES_DIR"
+  export TMPDIR="$temporary/cz-tmp"
+  export SOURCE_OVERRIDE="" LOCAL_SOURCE=""
+  log_error() { printf '%s\n' "$*" >&2; }
+  bootstrap_download() {
+    case "$1" in
+      *checksums.txt) cp "$temporary/cz-fixture/checksums.txt" "$2" ;;
+      *.tar.gz) cp "$temporary/cz-fixture/chezmoi_${expected_cz}_linux_${arch_cz}.tar.gz" "$2" ;;
+      *) return 1 ;;
+    esac
+  }
+  source "$temporary/chezmoi-fallback.sh"
+  install_chezmoi_fallback
+  [[ -x "$HOME/.local/bin/chezmoi" ]]
+  [[ -z "$(find "$TMPDIR" -mindepth 1 -print)" ]]
+  [[ "$(stat -c '%a' "$DOTFILES_STATE_DIR/installed.tsv")" == 600 ]]
+  grep -Fq $'chezmoi\t'"$expected_cz"$'\tgithub:twpayne/chezmoi\t'"$HOME/.local/bin/chezmoi"$'\tprerequisites\t' \
+    "$DOTFILES_STATE_DIR/installed.tsv"
+  source "$DOTFILES_DIR/scripts/lib.sh"
+  target_is_owned "$HOME/.local/bin/chezmoi"
+
+  printf '%064d  chezmoi_%s_linux_%s.tar.gz\n' 0 "$expected_cz" "$arch_cz" >"$temporary/cz-fixture/checksums.txt"
+  if install_chezmoi_fallback >/dev/null 2>&1; then
+    printf 'Fallback installer accepted mismatched checksum\n' >&2
+    exit 1
+  fi
+  [[ -z "$(find "$TMPDIR" -mindepth 1 -print)" ]]
+)
+
 printf 'Bootstrap safety test passed\n'

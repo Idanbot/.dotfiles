@@ -80,4 +80,19 @@ with tempfile.TemporaryDirectory() as temporary:
     plan.unlink()
     result = subprocess.run(command + ["--resume"], capture_output=True, text=True)
     assert result.returncode and "Legacy run" in result.stderr
+    # Pre-source interrupted runs may create initial plan.json once during resume.
+    checkpoints = run / "checkpoints"
+    checkpoints.mkdir(exist_ok=True)
+    subprocess.run(command + ["--resume", "--allow-initial"], check=True)
+    assert plan.stat().st_mode & 0o777 == 0o600
+    plan.unlink()
+    (checkpoints / "prerequisites.done").write_text("0\n")
+    subprocess.run(command + ["--resume", "--allow-initial"], check=True)
+    assert plan.stat().st_mode & 0o777 == 0o600
+    # Once source.done exists without plan.json, refuse even with --allow-initial.
+    plan.unlink()
+    (checkpoints / "source.done").write_text("0\n")
+    rejected = subprocess.run(command + ["--resume", "--allow-initial"], capture_output=True, text=True)
+    assert rejected.returncode and "Legacy run" in rejected.stderr
+    assert not plan.exists()
 print("PASS: resume validates source, options, private plan, and legacy refusal")

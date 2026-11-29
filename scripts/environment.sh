@@ -2,10 +2,11 @@
 # Shared platform detection for bootstrap, section scripts, tests, and doctor.
 
 dotfiles_os_id() {
-  if [[ -r /etc/os-release ]]; then
+  local release_file="${DOTFILES_OS_RELEASE_FILE:-/etc/os-release}"
+  if [[ -r "$release_file" ]]; then
     (
-      # shellcheck disable=SC1091
-      source /etc/os-release
+      # shellcheck source=/dev/null
+      source "$release_file"
       printf '%s\n' "${ID:-unknown}"
     )
   else
@@ -14,10 +15,11 @@ dotfiles_os_id() {
 }
 
 dotfiles_os_version() {
-  if [[ -r /etc/os-release ]]; then
+  local release_file="${DOTFILES_OS_RELEASE_FILE:-/etc/os-release}"
+  if [[ -r "$release_file" ]]; then
     (
-      # shellcheck disable=SC1091
-      source /etc/os-release
+      # shellcheck source=/dev/null
+      source "$release_file"
       printf '%s\n' "${VERSION_ID:-unknown}"
     )
   else

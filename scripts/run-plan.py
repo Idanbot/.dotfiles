@@ -45,6 +45,7 @@ def main():
     parser.add_argument("--doctor")
     parser.add_argument("--only", default="")
     parser.add_argument("--resume", action="store_true")
+    parser.add_argument("--allow-initial", action="store_true")
     parser.add_argument("--reviewed-baseline", default="false", choices=["true", "false"])
     parser.add_argument("--platform", default=platform.system())
     parser.add_argument("--arch", default=platform.machine())
@@ -69,13 +70,21 @@ def main():
             "template_sha256": hashlib.sha256(json.dumps(allowed, sort_keys=True).encode()).hexdigest()}
     if args.resume:
         if not destination.is_file():
-            raise ValueError("Legacy run has no validated plan. Start a new bootstrap run; existing backups are preserved.")
-        original = json.loads(destination.read_text())
-        changed = [key for key, value in data.items() if original.get(key) != value]
-        if changed:
-            raise ValueError("Resume inputs changed (" + ", ".join(changed) +
-                             "). Start a new bootstrap run to re-plan and review conflicts; no checkpoint was replayed.")
-        return
+            checkpoints_dir = args.run_dir / "checkpoints"
+            post_prereq = (
+                [p for p in checkpoints_dir.glob("*.done") if p.name != "prerequisites.done"]
+                if checkpoints_dir.is_dir()
+                else []
+            )
+            if not (args.allow_initial and checkpoints_dir.is_dir() and not post_prereq):
+                raise ValueError("Legacy run has no validated plan. Start a new bootstrap run; existing backups are preserved.")
+        else:
+            original = json.loads(destination.read_text())
+            changed = [key for key, value in data.items() if original.get(key) != value]
+            if changed:
+                raise ValueError("Resume inputs changed (" + ", ".join(changed) +
+                                 "). Start a new bootstrap run to re-plan and review conflicts; no checkpoint was replayed.")
+            return
     descriptor, temporary = tempfile.mkstemp(dir=args.run_dir)
     try:
         with os.fdopen(descriptor, "w") as stream:

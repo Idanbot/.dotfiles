@@ -580,6 +580,14 @@
           "base"
         ],
         [
+          "profile",
+          "detect,core,zsh,terminal,languages,cloud",
+          "false",
+          "--",
+          "--with",
+          "cloud"
+        ],
+        [
           "custom",
           "core,languages",
           "false",

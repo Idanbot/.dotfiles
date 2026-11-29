@@ -111,6 +111,7 @@ assert_plan "minimal profile" profile "$MINIMAL_SECTIONS" false --profile minima
 assert_plan "minimal profile equals syntax" profile "$MINIMAL_SECTIONS" false --profile=minimal
 assert_plan "base-only plan" profile "$BASE_SECTIONS" false --base-only
 assert_plan "base plus languages/tmux" profile "detect,core,zsh,terminal,languages,tmux" false --with languages,tmux
+assert_plan "base plus cloud pulls languages" profile "detect,core,zsh,terminal,languages,cloud" false --with cloud
 assert_plan "base plus equals syntax and dependency" profile "detect,core,zsh,terminal,languages,neovim,ai" false --with=ai,neovim
 assert_plan "exact sections" custom "core,languages" false --sections core,languages
 assert_plan "exact sections equals syntax sorted" custom "core,languages" false --sections=languages,core
@@ -135,11 +136,33 @@ assert_output_contains "list Termux preview" "--profile termux --print" --list-o
 assert_output_contains "help" "Usage: scripts/install.sh [options]" --help
 assert_output_contains "help lists Termux preview" "Preview SSH config without writing files" --help
 assert_output_contains "Termux help" "Existing SSH configs are preserved." --profile=termux --help
+assert_output_contains "Termux help after --source" "Existing SSH configs are preserved." --source "$DOTFILES_DIR" --profile termux --help
+assert_output_contains "Termux help before --profile=termux" "Existing SSH configs are preserved." --help --profile=termux --source="$DOTFILES_DIR"
 assert_failure "missing only section rejected" --only
 assert_failure "unknown section rejected" --sections nope
 assert_failure "unknown option rejected" --bogus
 assert_failure "invalid conflict policy rejected" --profile base --conflict-policy overwrite
 assert_failure "required language dependency cannot be excluded" --with ai --without languages
+assert_failure "cloud language dependency cannot be excluded" --with cloud --without languages
+
+menu_home="$TMP_ROOT/menu-home"
+mkdir -p "$menu_home/.config/dotfiles"
+printf 'profile=minimal\n' >"$menu_home/.config/dotfiles/machine.conf"
+machine_plan="$(HOME="$menu_home" XDG_CONFIG_HOME="$menu_home/.config" "$INSTALL_SCRIPT" --print-plan)"
+if grep -Fxq "sections=$MINIMAL_SECTIONS" <<<"$machine_plan"; then
+  echo -e "  ${GREEN}✓${NC} machine.conf applies by default"
+else
+  echo -e "  ${RED}✗${NC} machine.conf did not apply by default"
+  FAILED=1
+fi
+menu_override_plan="$(printf '3\n' | HOME="$menu_home" XDG_CONFIG_HOME="$menu_home/.config" "$INSTALL_SCRIPT" --menu --print-plan)"
+if grep -Fxq "sections=$BASE_SECTIONS" <<<"$menu_override_plan"; then
+  echo -e "  ${GREEN}✓${NC} --menu overrides existing machine.conf"
+else
+  echo -e "  ${RED}✗${NC} --menu was bypassed by existing machine.conf"
+  echo "$menu_override_plan"
+  FAILED=1
+fi
 
 if [[ $FAILED -gt 0 ]]; then
   echo -e "\n${RED}${BOLD}INSTALL OPTION TESTS FAILED${NC}"

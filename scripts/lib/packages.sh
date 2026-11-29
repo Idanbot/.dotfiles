@@ -2,6 +2,12 @@
 # Internal packages helpers; source scripts/lib.sh as the public entry point.
 
 _SUDO_KEEPALIVE_PID=""
+_APT_UPDATED=false
+
+apt_update_stamp() {
+  [[ -n "${DOTFILES_RUN_ID:-}" ]] || return 1
+  printf '%s/runs/%s/apt-updated\n' "$(managed_state_root)" "$DOTFILES_RUN_ID"
+}
 
 command_exists() { command -v "$1" >/dev/null 2>&1; }
 is_installed() { command_exists "$1"; }
@@ -69,8 +75,24 @@ apt_env() {
 }
 
 apt_update() {
+  local stamp=""
   refresh_hashicorp_apt_keys || return 1
-  apt_env apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any -qq update
+  apt_env apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any -qq update || return 1
+  _APT_UPDATED=true
+  if stamp="$(apt_update_stamp)" && [[ -d "$(dirname "$stamp")" ]]; then
+    : >"$stamp"
+    chmod 600 "$stamp"
+  fi
+}
+
+apt_update_once() {
+  local stamp=""
+  [[ "${_APT_UPDATED:-false}" == true ]] && return 0
+  if stamp="$(apt_update_stamp)" && [[ -f "$stamp" ]]; then
+    _APT_UPDATED=true
+    return 0
+  fi
+  apt_update
 }
 
 refresh_hashicorp_apt_keys() {
@@ -112,6 +134,7 @@ apt_install() {
     return 0
   fi
 
+  apt_update_once || return 1
   log_info "Installing apt packages: ${to_install[*]}"
   apt_env apt-get \
     -o Acquire::Retries=3 \
@@ -129,13 +152,17 @@ apt_install() {
 }
 
 reconcile_apt_source() {
-  local destination="$1" content="$2" obsolete
+  local destination="$1" content="$2" obsolete stamp=""
   shift 2
   sudo mkdir -p "$(dirname "$destination")"
   printf '%s\n' "$content" | sudo tee "$destination" >/dev/null
   for obsolete in "$@"; do
     [[ "$obsolete" == "$destination" ]] || sudo rm -f "$obsolete"
   done
+  _APT_UPDATED=false
+  if stamp="$(apt_update_stamp)"; then
+    rm -f -- "$stamp"
+  fi
 }
 
 install_apt_key() {

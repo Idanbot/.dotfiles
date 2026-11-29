@@ -6,8 +6,9 @@
   },
   "core": {
     "order": 10, "description": "core apt packages", "dependencies": [],
-    "script": ".chezmoiscripts/run_once_before_01-install-core-packages.sh.tmpl", "manifest": ["core.github_cli"],
-    "commands": ["git", "gh", "curl", "wget", "jq", "yq", "make", "unzip", "rg", "fdfind", "batcat", "btop", "zoxide", "direnv", "delta", "hyperfine", "duf"],
+    "script": ".chezmoiscripts/run_once_before_01-install-core-packages.sh.tmpl",
+    "manifest": ["core.github_cli", "core.bubblewrap", "core.jq", "core.yq", "core.zoxide", "core.direnv", "core.git-delta", "core.hyperfine", "core.duf"],
+    "commands": ["git", "gh", "bwrap", "curl", "wget", "jq", "yq", "make", "unzip", "zoxide", "direnv", "delta", "hyperfine", "duf"],
     "shared_inputs": ["scripts/lib.sh", "scripts/environment.sh", "scripts/lib/*.sh", "scripts/dotfiles/*.py", "scripts/install-policy.py", "scripts/catalog.py", "scripts/hashicorp-keyrings.py"]
   },
   "zsh": {
@@ -17,8 +18,10 @@
   },
   "terminal": {
     "order": 30, "description": "terminal CLI tools", "dependencies": [],
-    "script": ".chezmoiscripts/run_once_before_03-install-terminal-tools.sh.tmpl", "manifest": ["core"], "exclude": ["core.github_cli"], "externals": [".fzf"],
-    "commands": ["fzf", "fd", "bat", "eza", "lazygit", "starship", "sops", "lazydocker", "tldr", "curlie", "ast-grep", "gitleaks", "gojq", "pigz", "zstd"],
+    "script": ".chezmoiscripts/run_once_before_03-install-terminal-tools.sh.tmpl", "manifest": ["core"],
+    "exclude": ["core.github_cli", "core.bubblewrap", "core.jq", "core.yq", "core.zoxide", "core.direnv", "core.git-delta", "core.hyperfine", "core.duf"],
+    "externals": [".fzf"],
+    "commands": ["fzf", "rg", "fdfind", "fd", "batcat", "bat", "btop", "eza", "lazygit", "starship", "sops", "lazydocker", "tldr", "curlie", "trip", "ast-grep", "gitleaks", "gojq", "pigz", "zstd"],
     "shared_inputs": ["scripts/lib.sh", "scripts/environment.sh", "scripts/lib/*.sh", "scripts/dotfiles/*.py", "scripts/install-policy.py", "scripts/catalog.py", "scripts/hashicorp-keyrings.py"]
   },
   "languages": {
@@ -33,9 +36,9 @@
     "shared_inputs": ["scripts/lib.sh", "scripts/environment.sh", "scripts/lib/*.sh", "scripts/dotfiles/*.py", "scripts/install-policy.py", "scripts/catalog.py"]
   },
   "cloud": {
-    "order": 50, "description": "Docker, kubectl, Helm, Terraform, cloud CLIs", "dependencies": [],
+    "order": 50, "description": "Docker, kubectl, Helm, Terraform, cloud CLIs", "dependencies": ["languages"],
     "script": ".chezmoiscripts/run_once_05-install-containers-cloud.sh.tmpl", "manifest": ["cloud", "database"], "files": ["scripts/install-uv-tool.sh"],
-    "commands": ["docker", "kubectl", "helm", "terraform", "ansible", "k9s", "aws", "gcloud", "az", "cloud-context", "kfzf", "s5cmd", "kcat", "stern", "helmfile", "kubectx", "kubens", "kubecolor", "pgloader", "iredis", "cloudflare-ssh", "kubectl-radar"], "optional_commands": ["radar"],
+    "commands": ["docker", "kubectl", "helm", "terraform", "ansible", "k9s", "aws", "gcloud", "az", "cloudflared", "cloud-context", "kfzf", "s5cmd", "kcat", "stern", "helmfile", "kubectx", "kubens", "kubecolor", "pgloader", "usql", "iredis", "cloudflare-ssh", "kubectl-radar"], "optional_commands": ["radar"],
     "shared_inputs": ["scripts/lib.sh", "scripts/environment.sh", "scripts/lib/*.sh", "scripts/dotfiles/*.py", "scripts/install-policy.py", "scripts/catalog.py", "scripts/hashicorp-keyrings.py", "scripts/keys/aws-cli.asc"]
   },
   "tmux": {

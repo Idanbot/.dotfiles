@@ -52,4 +52,30 @@ cp "$STATE_ROOT/runs/$run_id/summary.json" "$ARTIFACT_DIR/summary.json"
 cp -a "$STATE_ROOT/runs/$run_id/checkpoints" "$ARTIFACT_DIR/checkpoints"
 chmod -R u=rwX,go=rX "$ARTIFACT_DIR"
 
+# Also verify an early failure before plan.json (source:before) resumes cleanly.
+set +e
+DOTFILES_FAIL_AT=source:before \
+  DOTFILES_LOG_FILE="$ARTIFACT_DIR/early-failed.log" \
+  "$DOTFILES_DIR/scripts/install.sh" \
+  --source "$DOTFILES_DIR" --profile minimal --yes --no-doctor \
+  >"$ARTIFACT_DIR/early-failed-console.log" 2>&1
+early_status=$?
+set -e
+[[ "$early_status" -eq 97 ]] || {
+  printf 'Expected injected exit 97 at source:before, got %s\n' "$early_status" >&2
+  exit 1
+}
+early_run_id="$(<"$STATE_ROOT/runs/latest")"
+[[ ! -f "$STATE_ROOT/runs/$early_run_id/plan.json" ]]
+
+DOTFILES_LOG_FILE="$ARTIFACT_DIR/early-resumed.log" \
+  "$DOTFILES_DIR/scripts/install.sh" --resume="$early_run_id" --yes \
+  >"$ARTIFACT_DIR/early-resumed-console.log" 2>&1
+
+grep -Fq 'prerequisites already completed' "$ARTIFACT_DIR/early-resumed-console.log"
+jq -e '.status == "success"' "$STATE_ROOT/runs/$early_run_id/summary.json" >/dev/null
+[[ "$(stat -c '%a' "$STATE_ROOT/runs/$early_run_id/plan.json")" == 600 ]]
+[[ ! -f "$STATE_ROOT/runs/latest" ]]
+chmod -R u=rwX,go=rX "$ARTIFACT_DIR"
+
 printf 'Failure/resume test passed: %s\n' "$run_id"

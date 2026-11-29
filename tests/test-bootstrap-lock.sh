@@ -222,4 +222,79 @@ jq -e --arg backup "$backup_id" '.status == "success" and .backup_id == $backup'
   "$failure_state/runs/$doctor_run/summary.json" >/dev/null
 [[ "$(find "$failure_state/runs/$doctor_run/attempts" -name '*.json' | wc -l)" -eq 2 ]]
 
+# Early failures before plan.json resume cleanly without duplicate plan preparation.
+early_home="$TEST_HOME/early-home"
+early_state="$TEST_HOME/early-state"
+early_bin="$TEST_HOME/early-bin"
+early_source="$TEST_HOME/early-source"
+mkdir -p "$early_home" "$early_state" "$early_bin"
+cp -a "$lifecycle_source/." "$early_source/"
+cat >"$early_bin/sudo" <<'EOF'
+#!/usr/bin/env bash
+[[ "${1:-}" == -v ]] && exit 0
+exec "$@"
+EOF
+printf '#!/bin/sh\nexit 0\n' >"$early_bin/apt-get"
+chmod 755 "$early_bin/sudo" "$early_bin/apt-get"
+cat >"$early_source/scripts/run-plan.py" <<'EOF'
+#!/usr/bin/env python3
+import os
+import sys
+
+log_path = os.environ.get("RUN_PLAN_CALLS")
+if log_path and len(sys.argv) > 1 and sys.argv[1] == "prepare":
+    with open(log_path, "a", encoding="utf-8") as handle:
+        handle.write(" ".join(sys.argv[1:]) + "\n")
+exec_path = os.environ["REAL_RUN_PLAN"]
+os.execv(sys.executable, [sys.executable, exec_path, *sys.argv[1:]])
+EOF
+chmod 755 "$early_source/scripts/run-plan.py"
+export REAL_RUN_PLAN="$DOTFILES_DIR/scripts/run-plan.py"
+
+export RUN_PLAN_CALLS="$TEST_HOME/run-plan-fresh.calls"
+: >"$RUN_PLAN_CALLS"
+PATH="$early_bin:$early_home/.local/bin:$PATH" \
+  HOME="$early_home" DOTFILES_STATE_DIR="$early_state" \
+  DOTFILES_COLOR=never DOTFILES_LOG=0 DOTFILES_CONFLICT_POLICY=skip \
+  "$INSTALL" --source "$early_source" --sections detect --yes --no-doctor >/dev/null
+[[ "$(wc -l <"$RUN_PLAN_CALLS")" -eq 1 ]]
+
+for early_stage in prerequisites source; do
+  rm -rf "$early_state"
+  mkdir -p "$early_state"
+  export RUN_PLAN_CALLS="$TEST_HOME/run-plan-$early_stage.calls"
+  : >"$RUN_PLAN_CALLS"
+  set +e
+  early_fail_out="$(
+    PATH="$early_bin:$early_home/.local/bin:$PATH" \
+      HOME="$early_home" DOTFILES_STATE_DIR="$early_state" \
+      DOTFILES_COLOR=never DOTFILES_LOG=0 DOTFILES_CONFLICT_POLICY=skip \
+      DOTFILES_FAIL_AT="$early_stage:before" \
+      "$INSTALL" --source "$early_source" --sections detect --yes --no-doctor 2>&1
+  )"
+  early_fail_status=$?
+  set -e
+  [[ "$early_fail_status" -eq 97 ]] || {
+    printf 'Expected 97 at %s:before, got %s\n%s\n' "$early_stage" "$early_fail_status" "$early_fail_out" >&2
+    exit 1
+  }
+  early_run_id="$(<"$early_state/runs/latest")"
+  [[ ! -f "$early_state/runs/$early_run_id/plan.json" ]]
+
+  early_resume_out="$(
+    PATH="$early_bin:$early_home/.local/bin:$PATH" \
+      HOME="$early_home" DOTFILES_STATE_DIR="$early_state" \
+      DOTFILES_COLOR=never DOTFILES_LOG=0 \
+      "$INSTALL" --resume="$early_run_id" --yes 2>&1
+  )"
+  if [[ "$early_stage" == source ]]; then
+    grep -Fq 'prerequisites already completed' <<<"$early_resume_out"
+  fi
+  grep -Fq 'Bootstrap Complete' <<<"$early_resume_out"
+  jq -e '.status == "success"' "$early_state/runs/$early_run_id/summary.json" >/dev/null
+  [[ "$(stat -c '%a' "$early_state/runs/$early_run_id/plan.json")" == 600 ]]
+  [[ "$(wc -l <"$RUN_PLAN_CALLS")" -eq 1 ]]
+  [[ ! -f "$early_state/runs/latest" ]]
+done
+
 printf 'Bootstrap lock test passed\n'

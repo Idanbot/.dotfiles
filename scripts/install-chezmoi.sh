@@ -7,7 +7,7 @@ DOTFILES_SOURCE_DIR="${DOTFILES_SOURCE_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")
 # shellcheck source=scripts/lib.sh
 source "$DOTFILES_SOURCE_DIR/scripts/lib.sh"
 
-VERSION="${DOTFILES_CHEZMOI_VERSION:-$(package_version bootstrap chezmoi 2.71.0)}"
+VERSION="${DOTFILES_CHEZMOI_VERSION:-$(package_version bootstrap chezmoi 2.74.0)}"
 if command -v chezmoi >/dev/null 2>&1 && version_ge "$(chezmoi --version)" "$VERSION"; then
   log_skip "chezmoi $VERSION already installed or newer"
   exit 0
