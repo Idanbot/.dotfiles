@@ -59,22 +59,66 @@ dotfiles_conflict_is_mergeable() {
   [[ ! -s "$target" ]] || LC_ALL=C grep -Iq . "$target"
 }
 
+dotfiles_conflict_warn() {
+  if declare -F log_warn >/dev/null 2>&1; then
+    log_warn "$@"
+  elif declare -F log_info >/dev/null 2>&1; then
+    log_info "$@"
+  else
+    printf 'WARN %s\n' "$*" >&2
+  fi
+}
+
 dotfiles_conflict_validate() {
   local rel="$1" candidate="$2"
   case "$rel" in
     .ssh/config | .ssh/config.local)
-      ssh -T -G -F "$candidate" review-validation.invalid >/dev/null
+      if command -v ssh >/dev/null 2>&1; then
+        ssh -T -G -F "$candidate" review-validation.invalid >/dev/null
+      else
+        dotfiles_conflict_warn "Skipping SSH syntax validation for ~/$rel (ssh is not yet installed)"
+      fi
       ;;
-    .gitconfig | .config/git/config) git config --file "$candidate" --list >/dev/null ;;
-    .zshrc | *.zsh) zsh -n "$candidate" ;;
+    .gitconfig | .config/git/config)
+      if command -v git >/dev/null 2>&1; then
+        git config --file "$candidate" --list >/dev/null
+      else
+        dotfiles_conflict_warn "Skipping Git config validation for ~/$rel (git is not yet installed)"
+      fi
+      ;;
+    .zshrc | *.zsh)
+      if command -v zsh >/dev/null 2>&1; then
+        zsh -n "$candidate"
+      else
+        dotfiles_conflict_warn "Skipping Zsh syntax validation for ~/$rel (zsh is not yet installed)"
+      fi
+      ;;
     .bash_aliases | .bashrc | .profile | *.sh) bash -n "$candidate" ;;
-    *) return 2 ;;
+    *.toml)
+      if command -v python3 >/dev/null 2>&1 && python3 -c 'import tomllib' >/dev/null 2>&1; then
+        python3 -c 'import pathlib, sys, tomllib; tomllib.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))' "$candidate" >/dev/null
+      else
+        dotfiles_conflict_warn "Skipping TOML syntax validation for ~/$rel (python3 tomllib unavailable)"
+      fi
+      ;;
+    *.json)
+      if command -v jq >/dev/null 2>&1; then
+        jq empty "$candidate" >/dev/null
+      elif command -v python3 >/dev/null 2>&1; then
+        python3 -c 'import json, pathlib, sys; json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))' "$candidate" >/dev/null
+      else
+        dotfiles_conflict_warn "Skipping JSON syntax validation for ~/$rel (jq/python3 unavailable)"
+      fi
+      ;;
+    *)
+      [[ ! -s "$candidate" ]] || LC_ALL=C grep -Iq . "$candidate"
+      ;;
   esac
 }
 
 # Edit a copy, with the managed version as a reference; never change source state.
 dotfiles_conflict_review_merge() (
-  local source="$1" rel="$2" target temporary answer
+  local source="$1" rel="$2" target temporary answer tty_fd
   local -a editor
   target="$HOME/$rel"
   [[ -f "$target" && ! -L "$target" ]] || return 2
@@ -82,9 +126,16 @@ dotfiles_conflict_review_merge() (
   trap 'rm -rf -- "$temporary"' EXIT
   cp -p -- "$target" "$temporary/candidate" || return 1
   chezmoi cat --source="$source" "$target" >"$temporary/managed-reference" || return 1
+  chmod 600 "$temporary/managed-reference" || return 1
   read -r -a editor <<<"${VISUAL:-${EDITOR:-vi}}"
+  ((${#editor[@]})) || editor=(vi)
   log_info 'Review the candidate against managed-reference; only the candidate will be applied'
-  "${editor[@]}" "$temporary/candidate" "$temporary/managed-reference" || return 1
+  if { exec {tty_fd}<>/dev/tty; } 2>/dev/null; then
+    exec {tty_fd}>&-
+    "${editor[@]}" "$temporary/candidate" "$temporary/managed-reference" </dev/tty >/dev/tty 2>&1 || return 1
+  else
+    "${editor[@]}" "$temporary/candidate" "$temporary/managed-reference" </dev/null >/dev/null 2>&1 || return 1
+  fi
   dotfiles_conflict_validate "$rel" "$temporary/candidate" || return 1
   read_user 'Apply reviewed candidate? [y/N]: ' answer || return 1
   [[ "$answer" == y || "$answer" == Y ]] || return 3
@@ -209,7 +260,7 @@ dotfiles_conflict_prompt() {
           DOTFILES_CONFLICT_ACTION=merge
           return 0
         fi
-        log_warn "Append is limited to shell files; use edit/review for SSH or Git configuration"
+        log_warn "Append is limited to shell files; use edit/review for SSH, Git, or other configuration"
         ;;
       e | edit | review)
         DOTFILES_CONFLICT_ACTION=review

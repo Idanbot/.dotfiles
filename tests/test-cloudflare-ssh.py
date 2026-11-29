@@ -7,8 +7,10 @@ from pathlib import Path
 import pty
 import secrets
 import select
+import shutil
 import signal
 import socket
+import stat
 import subprocess
 import tempfile
 import time
@@ -146,15 +148,16 @@ class CloudflareSSHTests(unittest.TestCase):
             self.server_log.close()
         self.temporary.cleanup()
 
-    def start_server(self, passwords=True):
+    def start_server(self, passwords=True, authorized_keys=None):
         with socket.socket() as listener:
             listener.bind(("127.0.0.1", 0))
             port = listener.getsockname()[1]
+        auth_file = authorized_keys or (self.base / "identity.pub")
         config = self.home / "sshd_config"
         config.write_text(f"""Port {port}
 ListenAddress 127.0.0.1
 HostKey {self.base / "host"}
-AuthorizedKeysFile {self.base / "identity.pub"}
+AuthorizedKeysFile {auth_file}
 PidFile "{self.home / "sshd.pid"}"
 UsePAM no
 PasswordAuthentication {"yes" if passwords else "no"}
@@ -517,6 +520,137 @@ Subsystem sftp internal-sftp
         code, _, _ = self.run_tty(self.ssh())
         self.assertNotEqual(code, 0)
         self.assertEqual(self.modes(), ["login", "ssh"])
+
+    def test_setup_verifies_explicit_key_and_preserves_parent_directory_modes(self):
+        auth_keys = self.base / f"authorized_keys_{os.getpid()}"
+        auth_keys.write_text((self.base / "identity.pub").read_text())
+        self.addCleanup(lambda: auth_keys.unlink(missing_ok=True))
+        self.start_server(passwords=False, authorized_keys=auth_keys)
+        self.cache.touch()
+
+        ssh_dir = self.home / ".ssh"
+        ssh_dir.mkdir(mode=0o700, exist_ok=True)
+        shutil.copy2(self.base / "identity", ssh_dir / "id_ed25519")
+        shutil.copy2(self.base / "identity.pub", ssh_dir / "id_ed25519.pub")
+        (ssh_dir / "id_ed25519").chmod(0o600)
+        (ssh_dir / "config").write_text(f"""Host access-fixture
+  HostName ssh.example.invalid
+  User {self.user}
+  UserKnownHostsFile "{self.known}"
+  GlobalKnownHostsFile /dev/null
+  StrictHostKeyChecking yes
+  IdentityAgent none
+  ControlMaster no
+  ControlPath none
+  ProxyCommand "{self.bin / "cloudflare-ssh"}" proxy "%h" "%n"
+  ProxyUseFdpass yes
+""")
+        # OpenSSH reads pw_dir rather than $HOME for ~/.ssh/config; inject -F while execing real /usr/bin/ssh.
+        ssh_wrapper = self.bin / "ssh"
+        ssh_wrapper.write_text(f"""#!/usr/bin/env python3
+import os, sys
+os.execv("/usr/bin/ssh", ["/usr/bin/ssh", "-F", {str(ssh_dir / "config")!r}, *sys.argv[1:]])
+""")
+        ssh_wrapper.chmod(0o755)
+
+        copy_log = self.home / "ssh-copy-id.log"
+        copy_script = self.bin / "ssh-copy-id"
+        copy_script.write_text(f"""#!/usr/bin/env python3
+import os, sys
+from pathlib import Path
+with open({str(copy_log)!r}, "a") as fh:
+    fh.write(" ".join(sys.argv[1:]) + "\\n")
+if os.environ.get("TEST_SKIP_COPY") == "1":
+    sys.exit(0)
+if "-i" in sys.argv:
+    pub = Path(sys.argv[sys.argv.index("-i") + 1]).read_text()
+    auth = Path(os.environ["TEST_AUTH_KEYS"])
+    existing = auth.read_text() if auth.exists() else ""
+    if pub not in existing:
+        auth.write_text(existing + pub)
+""")
+        copy_script.chmod(0o755)
+        self.environment["TEST_AUTH_KEYS"] = str(auth_keys)
+
+        # Fail when the explicit --key is unauthorized, even if ~/.ssh/id_ed25519 is authorized.
+        self.home.chmod(0o755)
+        fail_env = {**self.environment, "TEST_SKIP_COPY": "1"}
+        failed = subprocess.run(
+            [
+                str(self.bin / "cloudflare-ssh"),
+                "setup",
+                "access-fixture",
+                "--key",
+                str(self.home / "custom_ed25519"),
+                "--yes",
+            ],
+            env=fail_env,
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertEqual(stat.S_IMODE(self.home.stat().st_mode), 0o755)
+
+        # Install and verify the explicit --key without mutating $HOME or non-~/.ssh dirs.
+        self.home.chmod(0o755)
+        ok_custom = subprocess.run(
+            [
+                str(self.bin / "cloudflare-ssh"),
+                "setup",
+                "access-fixture",
+                "--key",
+                str(self.home / "custom_ed25519"),
+                "--yes",
+            ],
+            env=self.environment,
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        self.assertEqual(ok_custom.returncode, 0, ok_custom.stderr)
+        self.assertEqual(stat.S_IMODE(self.home.stat().st_mode), 0o755)
+        self.assertEqual(
+            stat.S_IMODE((self.home / "custom_ed25519").stat().st_mode), 0o600
+        )
+
+        outside = self.home / "outside_dir"
+        outside.mkdir(mode=0o755)
+        ok_outside = subprocess.run(
+            [
+                str(self.bin / "cloudflare-ssh"),
+                "setup",
+                "access-fixture",
+                "--key",
+                str(outside / "outside_ed25519"),
+                "--yes",
+            ],
+            env=self.environment,
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        self.assertEqual(ok_outside.returncode, 0, ok_outside.stderr)
+        self.assertEqual(stat.S_IMODE(outside.stat().st_mode), 0o755)
+
+        ssh_dir.chmod(0o755)
+        ok_nested = subprocess.run(
+            [
+                str(self.bin / "cloudflare-ssh"),
+                "setup",
+                "access-fixture",
+                "--key",
+                str(ssh_dir / "nested/nested_ed25519"),
+                "--yes",
+            ],
+            env=self.environment,
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        self.assertEqual(ok_nested.returncode, 0, ok_nested.stderr)
+        self.assertEqual(stat.S_IMODE(ssh_dir.stat().st_mode), 0o700)
+        self.assertEqual(stat.S_IMODE((ssh_dir / "nested").stat().st_mode), 0o700)
 
 
 if __name__ == "__main__":

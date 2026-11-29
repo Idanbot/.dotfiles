@@ -400,6 +400,16 @@
       ]
     },
     {
+      "path": "tests/test-dot-cli.sh",
+      "kind": "suite",
+      "suite": "behavior",
+      "invocations": [
+        [
+          "{root}"
+        ]
+      ]
+    },
+    {
       "path": "tests/test-dot-doctor.sh",
       "kind": "suite",
       "suite": "behavior",
@@ -466,6 +476,16 @@
       "command": "scripts/ci/e2e.sh failure-resume",
       "covered_by": [
         ".github/e2e/compose.yaml"
+      ]
+    },
+    {
+      "path": "tests/test-fzf-preview.sh",
+      "kind": "suite",
+      "suite": "behavior",
+      "invocations": [
+        [
+          "{root}"
+        ]
       ]
     },
     {

@@ -93,7 +93,7 @@ fi
 grep -Fq $'ssh-key-load\t--key '"$HOME"$'/.ssh/id_ed25519' "$CALLS"
 grep -Fq $'cloudflared\taccess token --app https://rpi4-ssh.idanbot.uk' "$CALLS"
 grep -Fq $'ssh-copy-id\t-i '"$HOME"$'/.ssh/id_ed25519.pub rpi4' "$CALLS"
-grep -Fq $'ssh\t-o BatchMode=yes -o ConnectTimeout=15 rpi4 true' "$CALLS"
+grep -Fq $'ssh\t-i '"$HOME"$'/.ssh/id_ed25519 -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=15 rpi4 true' "$CALLS"
 ! grep -Fq $'ssh-keygen\t' "$CALLS"
 
 : >"$CALLS"
@@ -103,9 +103,30 @@ grep -Fq $'ssh-keygen\t-t ed25519 -a 100 -f '"$new_key" "$CALLS"
 grep -Fq $'ssh-key-load\t--key '"$new_key" "$CALLS"
 grep -Fq $'cloudflared\taccess token --app https://t420.idanbot.uk' "$CALLS"
 grep -Fq $'ssh-copy-id\t-i '"$new_key"$'.pub t420' "$CALLS"
-grep -Fq $'ssh\t-o BatchMode=yes -o ConnectTimeout=15 t420 true' "$CALLS"
+grep -Fq $'ssh\t-i '"$new_key"$' -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=15 t420 true' "$CALLS"
 [[ "$(stat -c '%a' "$new_key")" == 600 ]]
 [[ "$(stat -c '%a' "$new_key.pub")" == 644 ]]
+
+# Custom --key outside ~/.ssh must never chmod its parent directory (HOME or shared dirs).
+chmod 755 "$HOME"
+tilde='~'
+"$CLOUDFLARE_SSH" setup rpi4 --key "$tilde/outside_ed25519" --yes
+[[ "$(stat -c '%a' "$HOME")" == 755 ]]
+[[ "$(stat -c '%a' "$HOME/outside_ed25519")" == 600 ]]
+rm -f "$HOME/outside_ed25519" "$HOME/outside_ed25519.pub"
+
+mkdir -p "$TMP_ROOT/shared-dir"
+chmod 755 "$TMP_ROOT/shared-dir"
+"$CLOUDFLARE_SSH" setup rpi4 --key "$TMP_ROOT/shared-dir/sub_ed25519" --yes
+[[ "$(stat -c '%a' "$TMP_ROOT/shared-dir")" == 755 ]]
+[[ "$(stat -c '%a' "$TMP_ROOT/shared-dir/sub_ed25519")" == 600 ]]
+
+# Subdirectories under ~/.ssh and ~/.ssh itself are still hardened to 700.
+chmod 755 "$HOME/.ssh"
+"$CLOUDFLARE_SSH" setup rpi4 --key "$HOME/.ssh/nested/nested_ed25519" --yes
+[[ "$(stat -c '%a' "$HOME/.ssh")" == 700 ]]
+[[ "$(stat -c '%a' "$HOME/.ssh/nested")" == 700 ]]
+rm -rf "$HOME/.ssh/nested"
 
 : >"$CALLS"
 "$CLOUDFLARE_SSH" install-key rpi4

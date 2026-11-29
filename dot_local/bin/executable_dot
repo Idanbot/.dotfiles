@@ -19,7 +19,7 @@ Usage: dot <command> [args]
   sync [install args] Pull fast-forward updates and run the reliable installer
   doctor [args]       Run the post-install acceptance checks
   preflight [args]    Preview installation readiness, version targets, and paths
-  privacy             Audit managed telemetry and nonessential traffic controls
+  privacy [args]      Audit managed telemetry and nonessential traffic controls
   agent-addons [args] Opt in to one agent add-on for an explicit harness
   tools [args]        Search the tools, languages, and agent catalog
   catalog [args]      Alias for tools; use --pick for an fzf details picker
@@ -30,11 +30,11 @@ Usage: dot <command> [args]
   workspace [args]    Open the current project agent workspace
   profile [name]      Show or set the local machine profile (mode 0600)
   logs [run-id]       Show recent runs or tail one run log
-  backup [verify <id>] List or verify configuration backups
-  restore <id>        Restore a configuration backup
+  backup [list|verify <id>|prune [count]] List, verify, or prune configuration backups
+  restore <id> [--force] Restore a configuration backup
   cache [status|prune] Inspect or prune verified downloads
   reconcile           Apply changed package-manifest sections
-  uninstall <tool>    Remove a tool using the ownership ledger
+  uninstall [args] <tool> Remove a tool using the ownership ledger
 USAGE
 }
 
@@ -92,12 +92,13 @@ case "${1:-}" in
     exec "$SOURCE/scripts/doctor.sh" "$@"
     ;;
   privacy)
+    shift
     if command -v dot-privacy >/dev/null 2>&1; then
-      exec dot-privacy
+      exec dot-privacy "$@"
     fi
     fallback="$SOURCE/dot_local/bin/executable_dot-privacy"
     if [[ -x "$fallback" ]]; then
-      exec "$fallback"
+      exec "$fallback" "$@"
     fi
     printf 'dot privacy is unavailable; rerun the AI section or chezmoi apply\n' >&2
     exit 1
@@ -107,7 +108,7 @@ case "${1:-}" in
     exec dot-workspace "$@"
     ;;
   profile)
-    config="$HOME/.config/dotfiles/machine.conf"
+    config="${XDG_CONFIG_HOME:-$HOME/.config}/dotfiles/machine.conf"
     if [[ -z "${2:-}" ]]; then
       [[ -f "$config" ]] && cat "$config" || printf 'profile=full\n'
       exit 0
@@ -131,27 +132,38 @@ case "${1:-}" in
       sort -r | head -20
     ;;
   backup)
-    case "${2:-}" in
+    shift
+    case "${1:-}" in
       '') exec "$SOURCE/scripts/backup.sh" list ;;
+      list)
+        shift
+        exec "$SOURCE/scripts/backup.sh" list "$@"
+        ;;
       verify)
-        [[ -n "${3:-}" ]] || {
+        shift
+        [[ -n "${1:-}" ]] || {
           printf 'backup verify requires a backup id\n' >&2
           exit 2
         }
-        exec "$SOURCE/scripts/backup.sh" verify "$3"
+        exec "$SOURCE/scripts/backup.sh" verify "$@"
+        ;;
+      prune)
+        shift
+        exec "$SOURCE/scripts/backup.sh" prune "$@"
         ;;
       *)
-        printf 'unknown backup command: %s\n' "$2" >&2
+        printf 'unknown backup command: %s\n' "$1" >&2
         exit 2
         ;;
     esac
     ;;
   restore)
-    [[ -n "${2:-}" ]] || {
+    shift
+    [[ -n "${1:-}" ]] || {
       printf 'restore requires a backup id\n' >&2
       exit 2
     }
-    exec "$SOURCE/scripts/backup.sh" restore "$2"
+    exec "$SOURCE/scripts/backup.sh" restore "$@"
     ;;
   cache)
     shift
@@ -163,11 +175,12 @@ case "${1:-}" in
     exec "$SOURCE/scripts/reconcile-packages.sh" "$@"
     ;;
   uninstall)
-    [[ -n "${2:-}" ]] || {
+    shift
+    (($#)) || {
       printf 'uninstall requires a tool name\n' >&2
       exit 2
     }
-    exec "$SOURCE/scripts/uninstall-tool.sh" "$2"
+    exec "$SOURCE/scripts/uninstall-tool.sh" "$@"
     ;;
   -h | --help | '') usage ;;
   *)

@@ -79,6 +79,62 @@ dotfiles_conflict_review_merge "$TMP_ROOT/source" .gitconfig
 [[ "$(ssh -G -F "$HOME/.ssh/config" review-host 2>/dev/null)" == "$before_ssh" ]]
 [[ "$(git config --file "$HOME/.gitconfig" --get-all credential.helper)" == "$before_git" ]]
 
+# Non-shell/SSH/Git plain-text and TOML configs support [e]dit/review merge.
+mkdir -p "$HOME/.config/kitty" "$HOME/.config/nvim"
+printf 'set -g mouse on\n' >"$HOME/.tmux.conf"
+printf 'format = "$all"\n' >"$HOME/.config/starship.toml"
+printf 'font_size 11.0\n' >"$HOME/.config/kitty/kitty.conf"
+printf 'vim.g.mapleader = " "\n' >"$HOME/.config/nvim/init.lua"
+cat >"$TMP_ROOT/bin/append-review-editor" <<'EOF'
+#!/usr/bin/env bash
+printf '\n# reviewed\n' >>"$1"
+EOF
+chmod 755 "$TMP_ROOT/bin/append-review-editor"
+EDITOR="$TMP_ROOT/bin/append-review-editor"
+export EDITOR
+for review_target in .tmux.conf .config/starship.toml .config/kitty/kitty.conf .config/nvim/init.lua; do
+  dotfiles_conflict_review_merge "$TMP_ROOT/source" "$review_target"
+  grep -Fq '# reviewed' "$HOME/$review_target"
+done
+
+cat >"$TMP_ROOT/bin/bad-toml-editor" <<'EOF'
+#!/usr/bin/env bash
+printf 'broken = [\n' >"$1"
+EOF
+chmod 755 "$TMP_ROOT/bin/bad-toml-editor"
+EDITOR="$TMP_ROOT/bin/bad-toml-editor"
+export EDITOR
+before_toml="$(sha256sum "$HOME/.config/starship.toml")"
+if dotfiles_conflict_review_merge "$TMP_ROOT/source" .config/starship.toml >/dev/null 2>&1; then
+  printf 'invalid TOML review accepted\n' >&2
+  exit 1
+fi
+[[ "$before_toml" == "$(sha256sum "$HOME/.config/starship.toml")" ]]
+
+# On fresh hosts before zsh/ssh are installed, validation degrades cleanly.
+printf 'export ZSH_OK=1\n' >"$HOME/.zshrc"
+mkdir -p "$TMP_ROOT/no-zsh-ssh-bin"
+for required_cmd in awk basename bash cat chmod cmp cp dirname find grep head ln ls mkdir mktemp mv od printf rm sed sha256sum stat tail tr wc; do
+  cmd_path="$(command -v "$required_cmd" || true)"
+  [[ -n "$cmd_path" ]] && ln -sf "$cmd_path" "$TMP_ROOT/no-zsh-ssh-bin/$required_cmd"
+done
+ln -sf "$TMP_ROOT/bin/chezmoi" "$TMP_ROOT/no-zsh-ssh-bin/chezmoi"
+ln -sf "$TMP_ROOT/bin/append-review-editor" "$TMP_ROOT/no-zsh-ssh-bin/append-review-editor"
+EDITOR="$TMP_ROOT/bin/append-review-editor"
+export EDITOR
+PATH="$TMP_ROOT/no-zsh-ssh-bin" dotfiles_conflict_review_merge "$TMP_ROOT/source" .zshrc
+grep -Fq '# reviewed' "$HOME/.zshrc"
+PATH="$TMP_ROOT/no-zsh-ssh-bin" dotfiles_conflict_review_merge "$TMP_ROOT/source" .ssh/config
+grep -Fq '# reviewed' "$HOME/.ssh/config"
+export FAKE_MANAGED='export MANAGED=missing_zsh'
+PATH="$TMP_ROOT/no-zsh-ssh-bin" dotfiles_conflict_merge_append "$TMP_ROOT/source" .zshrc
+grep -Fq 'MANAGED=missing_zsh' "$HOME/.zshrc"
+export FAKE_MANAGED='export MANAGED=1
+printf "%s\\n" managed'
+
+EDITOR=true
+export EDITOR
+
 [[ "$(dotfiles_conflict_status_path 'MM .zshrc')" == .zshrc ]]
 [[ "$(dotfiles_conflict_status_path $'MM .zshrc\r')" == .zshrc ]]
 touch "$HOME/.zshrc"
@@ -130,6 +186,62 @@ result = subprocess.run(["bash", "-c", command, "_", root, fixture],
 assert result.returncode == 0, result.stderr
 assert "Diff omitted" in logfile.read_text()
 assert "diff-1" not in logfile.read_text()
+
+# Review-merge editor output reaches only the controlling terminal, never redirected logs.
+editor_script = Path(fixture) / "bin/pty-review-editor"
+editor_script.write_text(
+    "#!/usr/bin/env bash\n"
+    "printf 'SENSITIVE_EDITOR_STDOUT_LINE\\n'\n"
+    "printf 'SENSITIVE_EDITOR_STDERR_LINE\\n' >&2\n"
+    "printf 'Host reviewed-from-pty\\n  ServerAliveInterval 15\\n' >\"$1\"\n"
+)
+editor_script.chmod(0o755)
+review_log = Path(fixture) / "review.log"
+ssh_target = Path(os.environ["HOME"]) / ".ssh/config"
+ssh_target.write_text("Host before-pty\n")
+review_cmd = (
+    'source "$1/scripts/conflicts.sh"; '
+    'log_info() { printf "%s\\n" "$*"; }; '
+    'read_user() { printf -v "$2" y; }; '
+    'EDITOR="$2/bin/pty-review-editor" dotfiles_conflict_review_merge "$2/source" .ssh/config '
+    '>"$2/review.log" 2>&1'
+)
+child, terminal = pty.fork()
+if child == 0:
+    os.execvp("bash", ["bash", "-c", review_cmd, "_", root, fixture])
+review_pty_output = bytearray()
+try:
+    while True:
+        try:
+            part = os.read(terminal, 4096)
+        except OSError as error:
+            if error.errno == errno.EIO:
+                break
+            raise
+        if not part:
+            break
+        review_pty_output.extend(part)
+finally:
+    os.close(terminal)
+_, status = os.waitpid(child, 0)
+assert os.waitstatus_to_exitcode(status) == 0, review_pty_output
+assert b"SENSITIVE_EDITOR_STDOUT_LINE" in review_pty_output, review_pty_output
+assert b"SENSITIVE_EDITOR_STDERR_LINE" in review_pty_output, review_pty_output
+assert "Host reviewed-from-pty" in ssh_target.read_text()
+review_log_text = review_log.read_text()
+assert "SENSITIVE_EDITOR_STDOUT_LINE" not in review_log_text, review_log_text
+assert "SENSITIVE_EDITOR_STDERR_LINE" not in review_log_text, review_log_text
+
+ssh_target.write_text("Host before-headless\n")
+headless = subprocess.run(
+    ["bash", "-c", review_cmd, "_", root, fixture],
+    capture_output=True, start_new_session=True, timeout=10
+)
+assert headless.returncode == 0, headless.stderr
+headless_log_text = review_log.read_text()
+assert "SENSITIVE_EDITOR_STDOUT_LINE" not in headless_log_text, headless_log_text
+assert "SENSITIVE_EDITOR_STDERR_LINE" not in headless_log_text, headless_log_text
+ssh_target.write_text("Host review-host\n  ServerAliveInterval 5\n")
 PY
 
 export CONFLICT_AUTO_APPROVE=false
