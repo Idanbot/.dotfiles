@@ -52,14 +52,52 @@ def release_scheme(ident):
     return update_rules().get(ident, "semver")
 
 
+_VERSION_RE = re.compile(
+    r"(?<![\d.])(\d+(?:\.\d+)+)"
+    r"(?:(?:-([0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*))"
+    r"|((?:rc|alpha|beta|dev|pre|ea|[ab]\d)[0-9A-Za-z.]*))?"
+    r"(?:\+([0-9A-Za-z.-]+))?",
+    re.IGNORECASE,
+)
+
+
 def version(value):
-    match = re.search(r"\d+(?:\.\d+)+(?:\+\d+)?", str(value))
+    match = _VERSION_RE.search(str(value))
     return match.group() if match else ""
 
 
-def order(value):
-    parts = tuple(int(part) for part in re.findall(r"\d+", version(value)))
-    return parts + (0,) * max(0, 6 - len(parts))
+def _prerelease_key(text):
+    if not text:
+        return ()
+    tokens = []
+    for part in re.split(r"[.-]", text):
+        if not part:
+            continue
+        for piece in re.findall(r"\d+|[A-Za-z]+", part):
+            if piece.isdigit():
+                tokens.append((0, int(piece), ""))
+            else:
+                tokens.append((1, 0, piece.lower()))
+    return tuple(tokens)
+
+
+def parse_version(value):
+    match = _VERSION_RE.search(str(value))
+    if not match:
+        return (0, 0, 0, 0, (), 0, (), 0)
+    core_parts = tuple(int(part) for part in match.group(1).split("."))
+    core = (core_parts + (0, 0, 0, 0))[:4]
+    extra = list(core_parts[4:])
+    while extra and extra[-1] == 0:
+        extra.pop()
+    prerelease = match.group(2) or match.group(3) or ""
+    release_flag = 0 if prerelease else 1
+    build_raw = match.group(4) or ""
+    build = int(build_raw) if re.fullmatch(r"\d{1,6}", build_raw) else 0
+    return (*core, tuple(extra), release_flag, _prerelease_key(prerelease), build)
+
+
+order = parse_version
 
 
 def stable(value):
@@ -234,12 +272,21 @@ def git_versions(entry, fetch):
     return versions
 
 
+def _git_entry(entry):
+    if not entry:
+        return None
+    if entry.get("package", {}).get("ecosystem") == "GIT":
+        return entry
+    for coord in entry.get("coordinates", []):
+        if coord.get("package", {}).get("ecosystem") == "GIT":
+            return {**entry, **coord}
+    return None
+
+
 def release_versions(ident, meta, fetch, node=None, entry=None):
     """Return available releases, or None when a caller-specific adapter is needed."""
     ecosystem = entry.get("package", {}).get("ecosystem") if entry else None
     source = meta.get("source")
-    if ecosystem == "GIT":
-        return git_versions(entry, fetch)
     if ident == "languages.python":
         return [
             item["name"].removeprefix("v")
@@ -247,28 +294,6 @@ def release_versions(ident, meta, fetch, node=None, entry=None):
                 "https://api.github.com/repos/python/cpython/tags?per_page=100"
             )
         ]
-    if (
-        ecosystem == "npm"
-        or source == "npm"
-        or ident in {"languages.npm", "languages.typescript"}
-    ):
-        name = (
-            entry["package"]["name"]
-            if ecosystem == "npm"
-            else meta.get("package", ident.split(".")[-1])
-        )
-        return npm_versions(
-            fetch(f"https://registry.npmjs.org/{quote(name, safe='@')}"), node
-        )
-    if ecosystem == "PyPI" or source in {"pypi", "uv", "uvx"}:
-        name = (
-            entry["package"]["name"]
-            if ecosystem == "PyPI"
-            else meta.get("package", ident.split(".")[-1])
-        )
-        return pypi_versions(
-            fetch(f"https://pypi.org/pypi/{quote(name, safe='')}/json")
-        )
     if ident == "languages.node":
         return [
             item["version"].removeprefix("v")
@@ -280,4 +305,33 @@ def release_versions(ident, meta, fetch, node=None, entry=None):
             for item in fetch("https://go.dev/dl/?mode=json&include=all")
             if item.get("stable")
         ]
+    if (
+        source == "npm"
+        or (not source and ecosystem == "npm")
+        or ident in {"languages.npm", "languages.typescript"}
+    ):
+        name = (
+            meta["package"]
+            if source == "npm" and meta.get("package")
+            else entry["package"]["name"]
+            if ecosystem == "npm"
+            else meta.get("package", ident.split(".")[-1])
+        )
+        return npm_versions(
+            fetch(f"https://registry.npmjs.org/{quote(name, safe='@')}"), node
+        )
+    if source in {"pypi", "uv", "uvx"} or (not source and ecosystem == "PyPI"):
+        name = (
+            meta["package"]
+            if source in {"pypi", "uv", "uvx"} and meta.get("package")
+            else entry["package"]["name"]
+            if ecosystem == "PyPI"
+            else meta.get("package", ident.split(".")[-1])
+        )
+        return pypi_versions(
+            fetch(f"https://pypi.org/pypi/{quote(name, safe='')}/json")
+        )
+    git_entry = _git_entry(entry)
+    if git_entry is not None:
+        return git_versions(git_entry, fetch)
     return None

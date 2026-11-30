@@ -59,7 +59,31 @@ def git_coordinate(repo, pin, template):
             "version": template.format(version=pin)}
 
 
-def coordinate(ident, pin, meta):
+def coord_tuple(coord):
+    return (coord["package"]["ecosystem"], coord["package"]["name"], coord["version"])
+
+
+def entry_coordinates(entry):
+    coords = entry.get("coordinates")
+    if coords:
+        return coords
+    return [{"package": entry["package"], "version": entry["version"]}]
+
+
+def entry_key(entry):
+    return coord_tuple(entry)
+
+
+def _format_osv_package(template, pin):
+    if "{major}" not in template:
+        return template
+    major = version_key(pin)[0]
+    if template.endswith("/v{major}") and major <= 1:
+        return template.removesuffix("/v{major}")
+    return template.format(major=major)
+
+
+def _git_fallback_coordinate(ident, pin, meta):
     if ident in SPECIAL:
         spec = SPECIAL[ident]
         if spec is None:
@@ -67,16 +91,55 @@ def coordinate(ident, pin, meta):
         _, repo, tag = spec
         return git_coordinate(meta.get("repo", repo), pin, meta.get("tag_template", tag))
     source = meta.get("source")
-    if source == "npm" and meta.get("package"):
-        return {"package": {"ecosystem": "npm", "name": meta["package"]},
-                "version": str(pin)}
-    if source in {"pypi", "uv", "uvx"} and meta.get("package"):
-        return {"package": {"ecosystem": "PyPI", "name": meta["package"]},
-                "version": str(pin)}
     repo = meta.get("repo")
-    if source == "github" and repo:
+    if source in {"github", "apt_or_github", "external"} and repo:
         return git_coordinate(repo, pin, meta.get("tag_template", "v{version}"))
     return None
+
+
+def coordinates(ident, pin, meta):
+    if ident in SPECIAL and SPECIAL[ident] is None:
+        return []
+    osv_eco = meta.get("osv_ecosystem")
+    osv_pkg = meta.get("osv_package")
+    if bool(osv_eco) != bool(osv_pkg):
+        raise ValueError("osv_ecosystem and osv_package must be set together")
+    coords = []
+    source = meta.get("source")
+    if osv_eco and osv_pkg:
+        for name in osv_pkg.split(","):
+            pkg_name = name.strip()
+            if not pkg_name:
+                raise ValueError("osv_package entries must be nonempty")
+            coords.append({
+                "package": {
+                    "ecosystem": str(osv_eco),
+                    "name": _format_osv_package(pkg_name, pin),
+                },
+                "version": str(pin),
+            })
+    if source == "npm" and meta.get("package"):
+        coords.append({"package": {"ecosystem": "npm", "name": meta["package"]},
+                       "version": str(pin)})
+    if source in {"pypi", "uv", "uvx"} and meta.get("package"):
+        coords.append({"package": {"ecosystem": "PyPI", "name": meta["package"]},
+                       "version": str(pin)})
+    git_coord = _git_fallback_coordinate(ident, pin, meta)
+    if git_coord is not None:
+        coords.append(git_coord)
+    unique = []
+    seen = set()
+    for coord in coords:
+        key = coord_tuple(coord)
+        if key not in seen:
+            seen.add(key)
+            unique.append(coord)
+    return unique
+
+
+def coordinate(ident, pin, meta):
+    coords = coordinates(ident, pin, meta)
+    return coords[0] if coords else None
 
 
 def post_json(url, payload):
@@ -109,14 +172,33 @@ stable_version = releases.stable
 
 
 def release_versions(entry, fetch=get_json):
-    return releases.release_versions(entry["id"], {}, fetch,
+    return releases.release_versions(entry["id"], entry.get("meta", {}), fetch,
                                      node=entry.get("node", ""), entry=entry) or []
+
+
+def candidate_coordinates(entry, option):
+    if "meta" in entry:
+        return coordinates(entry["id"], option["version"], entry["meta"])
+    coords = entry_coordinates(entry)
+    if len(coords) == 1 and "query_version" in option:
+        return [{"package": coords[0]["package"], "version": option["query_version"]}]
+    updated = []
+    for coord in coords:
+        prefix, found, suffix = coord["version"].partition(entry["pin"])
+        if not found:
+            raise ValueError("OSV query version does not contain its pin")
+        updated.append({
+            "package": coord["package"],
+            "version": f"{prefix}{option['version']}{suffix}",
+        })
+    return updated
 
 
 def upgrade_candidates(entry, root, fetch=get_json):
     policy = json.loads((root / "scripts/update-policy.json").read_text())
     rule = policy.get(entry["id"], "stable")
-    if entry["package"]["ecosystem"] == "npm":
+    source = entry.get("meta", {}).get("source")
+    if source == "npm" or (not source and entry["package"]["ecosystem"] == "npm"):
         packages = load_versions(root / "packages.yaml")
         entry = {**entry, "node": str(packages.get("languages", {}).get("node", ""))}
     options = releases.candidate_options(release_versions(entry, fetch), entry["pin"], rule)
@@ -143,12 +225,19 @@ def load_pins(root):
                 skipped.append((ident, "manifest value is not a version number"))
                 continue
             meta = metadata.get(section, {}).get(name, {})
-            coord = coordinate(ident, pin, meta)
-            if coord is None:
+            coords = coordinates(ident, pin, meta)
+            if not coords:
                 skipped.append((ident, "no reliable OSV package coordinate"))
                 continue
-            scanned.append({"id": ident, "pin": str(pin),
-                            "ecosystem": coord["package"]["ecosystem"], **coord})
+            primary = coords[0]
+            scanned.append({
+                "id": ident,
+                "pin": str(pin),
+                "ecosystem": primary["package"]["ecosystem"],
+                **primary,
+                "coordinates": coords,
+                "meta": meta,
+            })
     return scanned, skipped
 
 
@@ -159,7 +248,7 @@ def fixed_versions(vulnerability):
             for event in version_range.get("events", []):
                 if event.get("fixed"):
                     versions.add(str(event["fixed"]))
-    return sorted(versions, key=version_key)
+    return sorted(versions, key=lambda value: (version_key(value), value))
 
 
 SEVERITY_RANK = {"none": 0, "low": 1, "moderate": 2, "high": 3, "critical": 4}
@@ -248,26 +337,34 @@ def merge_advisories(records):
 
 def audit(root, request=post_json, fetch=get_json, resolve_candidates=upgrade_candidates):
     scanned, skipped = load_pins(root)
-    unique = {}
+    query_packages = {}
     for entry in scanned:
-        package = entry["package"]
-        key = (package["ecosystem"], package["name"], entry["version"])
-        unique.setdefault(key, []).append(entry)
-    keys = list(unique)
+        for coord in entry_coordinates(entry):
+            query_packages.setdefault(coord_tuple(coord), coord["package"])
+    keys = list(query_packages)
     payload = {"queries": [
-        {"package": {"ecosystem": eco, "name": name}, "version": version}
-        for eco, name, version in keys]}
+        {"package": query_packages[key], "version": key[2]}
+        for key in keys]}
     results = batch_results(request(QUERY, payload), len(keys)) if keys else []
-    findings = []
+    records_by_key = {}
     vulnerability_cache = {}
     for key, result in zip(keys, results):
-        records = [fetch_advisory(item["id"], {"ecosystem": key[0], "name": key[1]},
-                                 fetch, vulnerability_cache) for item in result.get("vulns", [])]
+        records_by_key[key] = [
+            fetch_advisory(item["id"], query_packages[key], fetch, vulnerability_cache)
+            for item in result.get("vulns", [])
+        ]
+    grouped_entries = {}
+    for entry in scanned:
+        signature = tuple(coord_tuple(coord) for coord in entry_coordinates(entry))
+        grouped_entries.setdefault(signature, []).append(entry)
+    findings = []
+    for signature, group in grouped_entries.items():
+        records = [record for key in signature for record in records_by_key[key]]
         for vuln in merge_advisories(records):
-            for entry in unique[key]:
+            for entry in group:
                 findings.append({"id": entry["id"], "pin": entry["pin"],
                                  "ecosystem": entry["ecosystem"],
-                                 "coordinate": key,
+                                 "coordinate": entry_key(entry),
                                  "vulnerability": vuln,
                                  "fixed": fixed_versions(vuln),
                                  "severity": severity(vuln)})
@@ -291,36 +388,39 @@ def candidate_advice(root, scanned, findings, request, fetch, resolve_candidates
     entries = {}
     current_vulns = {}
     for entry in scanned:
-        key = (entry["package"]["ecosystem"], entry["package"]["name"], entry["version"])
+        key = entry_key(entry)
         entries.setdefault(key, entry)
     for finding in findings:
         current_vulns.setdefault(finding["coordinate"], {})[
             finding["vulnerability"]["id"]] = finding["vulnerability"]
     candidates, lookup_errors = {}, {}
+    option_coords_map = {}
     for key in current_vulns:
         try:
             candidates[key] = resolve_candidates(entries[key], root, fetch)
         except (RuntimeError, ValueError, KeyError, OSError, TimeoutError) as exc:
             candidates[key] = []
             lookup_errors[key] = type(exc).__name__
-        for candidate in candidates[key]:
-            candidate_key = (key[0], key[1], candidate["query_version"])
-            affected.setdefault(candidate_key, []).append((key, candidate))
+        for index, option in enumerate(candidates[key]):
+            option_coords = candidate_coordinates(entries[key], option)
+            option_coords_map[(key, index)] = option_coords
+            for coord in option_coords:
+                affected.setdefault(coord_tuple(coord), coord["package"])
 
     candidate_keys = list(affected)
     queries = {"queries": [
-        {"package": {"ecosystem": ecosystem, "name": name}, "version": version}
-        for ecosystem, name, version in candidate_keys]}
+        {"package": affected[ckey], "version": ckey[2]}
+        for ckey in candidate_keys]}
     results = batch_results(request(QUERY, queries), len(candidate_keys), candidate=True) if candidate_keys else []
 
-    severities = {}
-    for key, result in zip(candidate_keys, results):
+    candidate_records = {}
+    for ckey, result in zip(candidate_keys, results):
         ids = [item["id"] for item in result.get("vulns", [])]
         records = []
         for vuln_id in ids:
             records.append(fetch_advisory(
-                vuln_id, {"ecosystem": key[0], "name": key[1]}, fetch, vulnerability_cache))
-        severities[key] = [severity(item) for item in merge_advisories(records)]
+                vuln_id, affected[ckey], fetch, vulnerability_cache))
+        candidate_records[ckey] = records
 
     advice = {}
     rank = SEVERITY_RANK
@@ -330,11 +430,18 @@ def candidate_advice(root, scanned, findings, request, fetch, resolve_candidates
         current_known = all(level in rank for level in current_levels)
         current_max = max((rank.get(level, 0) for level in current_levels), default=0)
         improved = []
-        for option in options:
-            candidate_key = (key[0], key[1], option["query_version"])
-            if candidate_key not in severities:
+        for index, option in enumerate(options):
+            option_coords = option_coords_map.get((key, index), [])
+            if not option_coords or any(
+                coord_tuple(coord) not in candidate_records for coord in option_coords
+            ):
                 raise RuntimeError("OSV candidate result is missing; refusing partial advice")
-            levels = severities[candidate_key]
+            combined = [
+                record
+                for coord in option_coords
+                for record in candidate_records[coord_tuple(coord)]
+            ]
+            levels = [severity(item) for item in merge_advisories(combined)]
             clean = not levels
             lower = (current_known and all(level in rank for level in levels) and
                      bool(levels) and max(rank[level] for level in levels) < current_max)
@@ -364,10 +471,11 @@ def candidate_advice(root, scanned, findings, request, fetch, resolve_candidates
 
 def markdown(scanned, skipped, findings, upgrade_url):
     distinct = {
-        (entry.get("package", {}).get("ecosystem", ""),
-         entry.get("package", {}).get("name", entry["id"]),
-         entry.get("version", entry["pin"]))
+        (coord.get("package", {}).get("ecosystem", ""),
+         coord.get("package", {}).get("name", entry["id"]),
+         coord.get("version", entry["pin"]))
         for entry in scanned
+        for coord in (entry.get("coordinates") or [entry])
     }
     lines = [
         "# Pinned-version vulnerability audit", "",
@@ -392,17 +500,29 @@ def markdown(scanned, skipped, findings, upgrade_url):
             sources = list(dict.fromkeys([ident, *vuln.get("source_ids", []), *aliases]))
             links = ", ".join(f"[{source}](https://osv.dev/vulnerability/{source})" for source in sources)
             fixed = finding["fixed"]
-            if finding.get("ecosystem") == "GIT":
-                remediation = (f"{len(fixed)} upstream commit fix(es) listed; "
-                               "review advisory and release notes")
-            elif not fixed:
+            commit_fixes = [
+                ver for ver in fixed if re.fullmatch(r"[0-9a-fA-F]{7,64}", ver)
+            ]
+            release_fixes = [
+                ver
+                for ver in fixed
+                if not re.fullmatch(r"[0-9a-fA-F]{7,64}", ver)
+                and releases.version(ver)
+            ]
+            if not fixed:
                 remediation = "No fixed version listed; review upstream advisory"
+            elif not release_fixes:
+                count = len(commit_fixes) if commit_fixes else len(fixed)
+                remediation = (f"{count} upstream commit fix(es) listed; "
+                               "review advisory and release notes")
             else:
                 pin_major = version_key(finding["pin"])[:1]
                 tick = chr(96)
                 remediation = ", ".join(
-                    f"{tick}{ver}{tick} ({'commit fix; review release' if finding.get('ecosystem') == 'GIT' else 'same-major fix' if version_key(ver)[:1] == pin_major else 'major upgrade'})"
-                    for ver in fixed)
+                    f"{tick}{ver}{tick} ({'same-major fix' if version_key(ver)[:1] == pin_major else 'major upgrade'})"
+                    for ver in release_fixes)
+                if commit_fixes:
+                    remediation += f"; plus {len(commit_fixes)} upstream commit fix(es)"
             summary = re.sub(r"\s+", " ", vuln.get("summary", ""))[:180].replace("|", "\\|")
             lines.append(
                 f"| {finding['severity']} | {chr(96)}{finding['id']}@{finding['pin']}{chr(96)} | "

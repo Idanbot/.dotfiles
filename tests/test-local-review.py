@@ -597,6 +597,105 @@ class LocalReviewTests(unittest.TestCase):
                 json.loads(result.stdout)
                 self.assertNotIn("private-person", result.stdout + result.stderr)
 
+    def test_numeric_version_parses_gcm_git_sha_builds_and_preserves_java_builds(self):
+        sys.path.insert(0, str(ROOT / "scripts"))
+        from dotfiles import local_review
+
+        self.assertEqual("3.0.2", local_review.numeric_version("3.0.2+9b7c8e1d"))
+        self.assertEqual("3.0.2", local_review.numeric_version("3.0.2+" + "a" * 40))
+        self.assertEqual("3.0.2", local_review.numeric_version("3.0.2+1234567"))
+        self.assertEqual("3.0.2", local_review.numeric_version("3.0.2+g9b7c8e1d"))
+        self.assertEqual("25.0.5+8", local_review.numeric_version("25.0.5+8"))
+        self.assertEqual("25.0.5.1+1", local_review.numeric_version("25.0.5.1+1"))
+        self.assertIsNone(local_review.numeric_version("3.0.2+private-person-77"))
+
+    def test_online_audit_deduplicates_aliases_preserves_git_fixes_and_sorts_fixed_semantically(self):
+        sys.path.insert(0, str(ROOT / "scripts"))
+        from dotfiles import installed_audit
+
+        data = json.loads(self.cli("receipt", "create").stdout)
+        data["tools"] = [
+            {
+                "id": "cloud.helm",
+                "version": "4.3.1",
+                "state": "observed",
+                "management": "external-or-unrecorded",
+            }
+        ]
+        go_pkg = {"ecosystem": "Go", "name": "helm.sh/helm/v4"}
+        records = {
+            "GHSA-4hfp-h4cw-hj8p": {
+                "id": "GHSA-4hfp-h4cw-hj8p",
+                "aliases": ["CVE-2026-44444"],
+                "database_specific": {"severity": "LOW"},
+                "affected": [
+                    {
+                        "package": go_pkg,
+                        "ranges": [
+                            {
+                                "events": [
+                                    {"fixed": "1.10.0"},
+                                    {"fixed": "1.2.0"},
+                                    {"fixed": "1.9.0"},
+                                    {"fixed": self.secret},
+                                ]
+                            }
+                        ],
+                    }
+                ],
+            },
+            "CVE-2026-44444": {
+                "id": "CVE-2026-44444",
+                "aliases": ["GHSA-4hfp-h4cw-hj8p"],
+                "database_specific": {"severity": "HIGH"},
+                "affected": [
+                    {
+                        "ranges": [
+                            {
+                                "type": "GIT",
+                                "repo": "https://github.com/helm/helm.git",
+                                "events": [{"fixed": "abcdef123456"}],
+                            }
+                        ]
+                    }
+                ],
+            },
+        }
+        queries = []
+
+        def request(_, payload):
+            queries.append(payload)
+            return {
+                "results": [
+                    {"vulns": [{"id": "GHSA-4hfp-h4cw-hj8p"}]},
+                    {"vulns": [{"id": "CVE-2026-44444"}]},
+                ]
+            }
+
+        report, cache = installed_audit.audit(
+            ROOT,
+            data,
+            online=True,
+            request=request,
+            fetch=lambda url: records[url.rsplit("/", 1)[1]],
+        )
+        self.assertEqual(2, len(queries[0]["queries"]))
+        advisories = report["tools"][0]["advisories"]
+        self.assertEqual(1, len(advisories))
+        self.assertEqual("CVE-2026-44444", advisories[0]["id"])
+        self.assertEqual("high", advisories[0]["severity"])
+        self.assertEqual(
+            ["1.2.0", "1.9.0", "1.10.0", "abcdef123456"], advisories[0]["fixed"]
+        )
+        self.assertNotIn("private-person", json.dumps([report, cache]))
+        offline, _ = installed_audit.audit(
+            ROOT,
+            data,
+            cache=cache,
+            request=lambda *_: self.fail("offline cache verification made network call"),
+        )
+        self.assertEqual(advisories, offline["tools"][0]["advisories"])
+
 
 if __name__ == "__main__":
     unittest.main()

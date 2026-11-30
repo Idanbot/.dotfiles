@@ -66,17 +66,21 @@ class VulnerabilityAuditTests(unittest.TestCase):
         metadata = yaml.safe_load((ROOT / "packages.meta.yaml").read_text())
         for section, tools in metadata.items():
             for name, meta in tools.items():
-                if meta.get("source") != "github" or not meta.get("tag_template"):
+                if meta.get("source") not in {"github", "apt_or_github"} or not meta.get("tag_template"):
                     continue
                 ident = f"{section}.{name}"
                 pin = packages[section][name]
                 if not audit_module.stable_version(pin):
                     continue
                 with self.subTest(ident=ident):
-                    coord = audit_module.coordinate(ident, pin, meta)
-                    self.assertIsNotNone(coord)
-                    self.assertEqual(coord["version"], meta["tag_template"].format(version=pin))
-                    self.assertEqual(coord["package"]["name"], f"https://github.com/{meta['repo']}.git")
+                    coords = audit_module.coordinates(ident, pin, meta)
+                    git_coord = next(
+                        (item for item in coords if item["package"]["ecosystem"] == "GIT"),
+                        None,
+                    )
+                    self.assertIsNotNone(git_coord)
+                    self.assertEqual(git_coord["version"], meta["tag_template"].format(version=pin))
+                    self.assertEqual(git_coord["package"]["name"], f"https://github.com/{meta['repo']}.git")
 
     def test_explicit_metadata_overrides_special_git_tag_fallback(self):
         coord = audit_module.coordinate("core.ast_grep", "0.50.0", {
@@ -535,6 +539,122 @@ class VulnerabilityAuditTests(unittest.TestCase):
                  "labels": ["latest-compatible"]}],
             vulnerability_cache={})
         self.assertIn("WARNING: no newer candidate", advice[key])
+
+    def test_repository_coordinates_cover_native_ecosystems_chezmoi_and_fzf(self):
+        scanned, skipped = audit_module.load_pins(ROOT)
+        by_id = {item["id"]: item for item in scanned}
+        skipped_ids = {ident for ident, _ in skipped}
+        self.assertNotIn("bootstrap.chezmoi", skipped_ids)
+        self.assertNotIn("core.fzf", skipped_ids)
+        expected = {
+            "bootstrap.chezmoi": ("Go", "chezmoi.io/chezmoi/v2"),
+            "core.fzf": ("Go", "github.com/junegunn/fzf"),
+            "core.eza": ("crates.io", "eza"),
+            "core.starship": ("crates.io", "starship"),
+            "core.github_cli": ("Go", "github.com/cli/cli/v2"),
+            "languages.go": ("Go", "stdlib"),
+            "languages.uv": ("PyPI", "uv"),
+            "cloud.kubectl": ("Go", "k8s.io/kubernetes"),
+            "cloud.helm": ("Go", "helm.sh/helm/v4"),
+            "cloud.terraform": ("Go", "github.com/hashicorp/terraform"),
+            "system.git_credential_manager": ("NuGet", "git-credential-manager"),
+            "ai_tools.bun": ("npm", "bun"),
+        }
+        for ident, pair in expected.items():
+            with self.subTest(ident=ident):
+                self.assertIn(ident, by_id)
+                coords = by_id[ident]["coordinates"]
+                self.assertEqual((coords[0]["package"]["ecosystem"], coords[0]["package"]["name"]), pair)
+                self.assertTrue(any(c["package"]["ecosystem"] == "GIT" for c in coords))
+        go_pairs = [(c["package"]["ecosystem"], c["package"]["name"]) for c in by_id["languages.go"]["coordinates"]]
+        self.assertIn(("Go", "toolchain"), go_pairs)
+        rtk_ecosystems = {c["package"]["ecosystem"] for c in by_id["ai_tools.rtk"]["coordinates"]}
+        self.assertEqual(rtk_ecosystems, {"GIT"})
+
+    def test_go_module_major_version_suffix_updates_for_major_candidates(self):
+        meta = {"source": "github", "repo": "helm/helm",
+                "osv_ecosystem": "Go", "osv_package": "helm.sh/helm/v{major}"}
+        self.assertEqual(
+            [c["package"] for c in audit_module.coordinates("cloud.helm", "1.9.0", meta)],
+            [{"ecosystem": "Go", "name": "helm.sh/helm"},
+             {"ecosystem": "GIT", "name": "https://github.com/helm/helm.git"}])
+        self.assertEqual(
+            audit_module.coordinates("cloud.helm", "3.10.0", meta)[0]["package"]["name"],
+            "helm.sh/helm/v3")
+        self.assertEqual(
+            audit_module.coordinates("cloud.helm", "4.3.1", meta)[0]["package"]["name"],
+            "helm.sh/helm/v4")
+
+    def test_multi_coordinate_audit_merges_aliases_assesses_all_ecosystems_and_formats_mixed_fixes(self):
+        scripts = self.root / "scripts"
+        scripts.mkdir()
+        (scripts / "update-policy.json").write_text('{"cloud.helm": "major"}')
+        (self.root / "packages.yaml").write_text(yaml.safe_dump({"cloud": {"helm": "3.10.0"}}))
+        (self.root / "packages.meta.yaml").write_text(yaml.safe_dump({"cloud": {"helm": {
+            "source": "github", "repo": "helm/helm", "tag_template": "v{version}",
+            "osv_ecosystem": "Go", "osv_package": "helm.sh/helm/v{major}",
+        }}}))
+        go_pkg = {"ecosystem": "Go", "name": "helm.sh/helm/v3"}
+        records = {
+            "GO-2026-100": {"id": "GO-2026-100", "aliases": ["CVE-2026-9001"],
+                            "database_specific": {"severity": "HIGH"},
+                            "affected": [{"package": go_pkg, "ranges": [{"events": [{"fixed": "3.11.0"}]}]}]},
+            "CVE-2026-9001": {"id": "CVE-2026-9001", "aliases": ["GO-2026-100"],
+                              "summary": "Shared native and GIT advisory",
+                              "affected": [{"ranges": [{"type": "GIT",
+                                                        "repo": "https://github.com/helm/helm.git",
+                                                        "events": [{"fixed": "abcdef123456"}]}]}]},
+            "GIT-CANDIDATE": {"id": "GIT-CANDIDATE",
+                              "database_specific": {"severity": "CRITICAL"},
+                              "affected": [{"ranges": [{"type": "GIT",
+                                                        "repo": "https://github.com/helm/helm.git",
+                                                        "events": [{"fixed": "99999999"}]}]}]},
+        }
+
+        def request(_, payload):
+            vulns = []
+            for q in payload["queries"]:
+                if q["version"] in {"3.10.0", "v3.10.0"}:
+                    vid = "GO-2026-100" if q["package"]["ecosystem"] == "Go" else "CVE-2026-9001"
+                    vulns.append({"vulns": [{"id": vid}]})
+                elif q["package"]["ecosystem"] == "GIT":
+                    vulns.append({"vulns": [{"id": "GIT-CANDIDATE"}]})
+                else:
+                    vulns.append({})
+            return {"results": vulns}
+
+        scanned, skipped, findings = audit_module.audit(
+            self.root, request=request, fetch=lambda url: records[url.rsplit("/", 1)[1]],
+            resolve_candidates=lambda *_: [{"version": "3.11.0", "query_version": "3.11.0",
+                                           "labels": ["latest-compatible", "latest-stable"]}])
+        self.assertEqual(len(findings), 1)
+        self.assertEqual(findings[0]["fixed"], ["abcdef123456", "3.11.0"])
+        self.assertIn("WARNING:", findings[0]["recommendation"])
+        report = audit_module.markdown(scanned, skipped, findings, "https://example.test/issues/34")
+        self.assertIn("Distinct package/version queries: **2**", report)
+        self.assertIn("`3.11.0` (same-major fix); plus 1 upstream commit fix(es)", report)
+        self.assertNotIn("major upgrade", report)
+
+    def test_go_upgrade_candidates_use_go_dev_index_not_github_tags(self):
+        scripts = self.root / "scripts"
+        scripts.mkdir()
+        (scripts / "update-policy.json").write_text('{"languages.go": "minor"}')
+        meta = {"source": "direct", "osv_ecosystem": "Go", "osv_package": "stdlib"}
+        coords = audit_module.coordinates("languages.go", "1.27.3", meta)
+        entry = {"id": "languages.go", "pin": "1.27.3", "ecosystem": "Go",
+                 **coords[0], "coordinates": coords, "meta": meta}
+        seen_urls = []
+
+        def fetch(url):
+            seen_urls.append(url)
+            self.assertIn("go.dev/dl/?mode=json&include=all", url)
+            return [{"version": "go1.27.4", "stable": True},
+                    {"version": "go1.28.0", "stable": True},
+                    {"version": "go1.28rc1", "stable": False}]
+
+        options = audit_module.upgrade_candidates(entry, self.root, fetch=fetch)
+        self.assertEqual([item["version"] for item in options], ["1.27.4", "1.28.0"])
+        self.assertEqual(len(seen_urls), 1)
 
 
 if __name__ == "__main__":

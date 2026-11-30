@@ -115,6 +115,8 @@ first: {inline: latest}
             "    integrity: pinned-sha256\n",
             "    integrity: upstream-checksum\n    sha256: bad\n",
             "    integrity: upstream-checksum\n    repo: []\n",
+            "    integrity: upstream-checksum\n    osv_ecosystem: Go\n",
+            "    integrity: upstream-checksum\n    osv_package: stdlib\n",
         ):
             with self.subTest(suffix=suffix):
                 with self.assertRaises(MetadataError):

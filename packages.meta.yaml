@@ -10,6 +10,8 @@ bootstrap:
     arch_amd64: amd64
     arch_arm64: arm64
     integrity: upstream-checksum
+    osv_ecosystem: Go
+    osv_package: "chezmoi.io/chezmoi/v{major}"
 
 core:
   bubblewrap:
@@ -23,6 +25,8 @@ core:
     owner: chezmoi-external
     repo: junegunn/fzf
     integrity: pinned-sha256
+    osv_ecosystem: Go
+    osv_package: github.com/junegunn/fzf
   fd:
     source: apt
     owner: apt
@@ -53,6 +57,8 @@ core:
     integrity: pinned-sha256
     sha256_amd64: 35c70c5c43c29108075e58b893234c67ef585f0b53a7eaf8e9e7d4eec9f339b4
     sha256_arm64: 40b87ae8628aa2ff0f0d2dc24ab52f689631366385c3da630bae745671fd71ec
+    osv_ecosystem: crates.io
+    osv_package: eza
   lazygit:
     source: github
     owner: dotfiles-binary
@@ -64,6 +70,8 @@ core:
     binary: lazygit
     checksum_template: https://github.com/jesseduffield/lazygit/releases/download/{tag}/checksums.txt
     integrity: upstream-checksum
+    osv_ecosystem: Go
+    osv_package: github.com/jesseduffield/lazygit
   btop:
     source: apt
     owner: apt
@@ -79,6 +87,8 @@ core:
     arch_arm64: aarch64-unknown-linux-musl
     binary: starship
     integrity: upstream-checksum
+    osv_ecosystem: crates.io
+    osv_package: starship
   github_cli:
     source: github
     owner: dotfiles-binary
@@ -91,6 +101,8 @@ core:
     integrity: pinned-sha256
     sha256_amd64: 4c806978ffce1cec70853302a56d70ac6da4f19bae7adca4e1a8ab00633dd91d
     sha256_arm64: ee32df2323c8847f5fac6cb6b4b69ca75828e9329a8f22f677021f7b3306ce63
+    osv_ecosystem: Go
+    osv_package: "github.com/cli/cli/v{major}"
   jq:
     source: apt
     owner: apt
@@ -160,6 +172,8 @@ core:
     arch_arm64: arm64
     binary: sops
     integrity: upstream-checksum
+    osv_ecosystem: Go
+    osv_package: "github.com/getsops/sops/v{major}"
   lazydocker:
     source: github
     owner: dotfiles-binary
@@ -170,6 +184,8 @@ core:
     arch_arm64: arm64
     binary: lazydocker
     integrity: upstream-checksum
+    osv_ecosystem: Go
+    osv_package: github.com/jesseduffield/lazydocker
   tealdeer:
     source: github
     owner: dotfiles-binary
@@ -180,6 +196,8 @@ core:
     arch_arm64: aarch64
     binary: tldr
     integrity: upstream-checksum
+    osv_ecosystem: crates.io
+    osv_package: tealdeer
   curlie:
     source: github
     owner: dotfiles-binary
@@ -190,6 +208,8 @@ core:
     arch_arm64: arm64
     binary: curlie
     integrity: upstream-checksum
+    osv_ecosystem: Go
+    osv_package: github.com/rs/curlie
   trippy:
     source: github
     owner: dotfiles-binary
@@ -202,6 +222,8 @@ core:
     integrity: pinned-sha256
     sha256_amd64: aa2b7b2a0773f3cc04da691100419049950b690fe3736d25e24ac955b63d6056
     sha256_arm64: 73af939aa94e9e0f07cac2b3c8177e02a6b1c3be88299d85988e02be81ae7004
+    osv_ecosystem: crates.io
+    osv_package: trippy
   ast_grep:
     source: github
     owner: dotfiles-binary
@@ -214,6 +236,8 @@ core:
     integrity: pinned-sha256
     sha256_amd64: 42514f77ae0c8a25d7d32154d31d3e7e16f3ab894f8ce76ce417de234ee49157
     sha256_arm64: db02fae2d8eace5fc40c55242068882452dd03eab38a1d950d5fd981cf112926
+    osv_ecosystem: crates.io
+    osv_package: ast-grep
   gitleaks:
     source: github
     owner: dotfiles-binary
@@ -226,6 +250,8 @@ core:
     integrity: pinned-sha256
     sha256_amd64: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
     sha256_arm64: e4a487ee7ccd7d3a7f7ec08657610aa3606637dab924210b3aee62570fb4b080
+    osv_ecosystem: Go
+    osv_package: "github.com/zricethezav/gitleaks/v{major}"
 
 
 languages:
@@ -235,6 +261,8 @@ languages:
     url_template: https://go.dev/dl/go{version}.linux-{arch}.tar.gz
     checksum_template: https://go.dev/dl/?mode=json&include=all
     integrity: upstream-checksum
+    osv_ecosystem: Go
+    osv_package: "stdlib,toolchain"
   rust:
     source: rustup
     owner: rustup
@@ -283,6 +311,8 @@ languages:
     arch_arm64: aarch64
     binary: uv
     integrity: upstream-checksum
+    osv_ecosystem: PyPI
+    osv_package: uv
 
 history:
   atuin:
@@ -295,6 +325,8 @@ history:
     arch_arm64: aarch64
     binary: atuin
     integrity: upstream-checksum
+    osv_ecosystem: crates.io
+    osv_package: atuin
 
 editor:
   neovim:
@@ -320,17 +352,23 @@ cloud:
     owner: dotfiles-binary
     binary: kubectl
     integrity: upstream-checksum
+    osv_ecosystem: Go
+    osv_package: k8s.io/kubernetes
   helm:
     source: github
     owner: dotfiles-binary
     repo: helm/helm
     binary: helm
     integrity: upstream-checksum
+    osv_ecosystem: Go
+    osv_package: "helm.sh/helm/v{major}"
   terraform:
     source: direct
     owner: dotfiles-binary
     binary: terraform
     integrity: upstream-checksum
+    osv_ecosystem: Go
+    osv_package: github.com/hashicorp/terraform
   ansible:
     source: apt
     owner: apt
@@ -346,6 +384,8 @@ cloud:
     arch_arm64: arm64
     binary: k9s
     integrity: upstream-checksum
+    osv_ecosystem: Go
+    osv_package: github.com/derailed/k9s
   aws_cli:
     source: direct
     owner: vendor-installer
@@ -373,6 +413,8 @@ cloud:
     integrity: pinned-sha256
     sha256_amd64: 70b1a1e0f46033ffc8d90b406e554044ba6cbf2e4360295ef1163aed31e09393
     sha256_arm64: d9407eb6e70ac31f54978a6b408a0320b51b664a6d0b498248692d7ac56bf836
+    osv_ecosystem: Go
+    osv_package: github.com/cloudflare/cloudflared
   s5cmd:
     source: github
     owner: dotfiles-binary
@@ -383,6 +425,8 @@ cloud:
     arch_arm64: arm64
     binary: s5cmd
     integrity: upstream-checksum
+    osv_ecosystem: Go
+    osv_package: "github.com/peak/s5cmd/v{major}"
   kcat:
     source: apt
     owner: apt
@@ -399,6 +443,8 @@ cloud:
     arch_arm64: arm64
     binary: stern
     integrity: upstream-checksum
+    osv_ecosystem: Go
+    osv_package: github.com/stern/stern
   helmfile:
     source: github
     owner: dotfiles-binary
@@ -409,6 +455,8 @@ cloud:
     arch_arm64: arm64
     binary: helmfile
     integrity: upstream-checksum
+    osv_ecosystem: Go
+    osv_package: github.com/helmfile/helmfile
   kubectx:
     source: github
     owner: dotfiles-binary
@@ -419,6 +467,8 @@ cloud:
     arch_arm64: arm64
     binary: kubectx
     integrity: upstream-checksum
+    osv_ecosystem: Go
+    osv_package: github.com/ahmetb/kubectx
   kubens:
     source: github
     owner: dotfiles-binary
@@ -429,6 +479,8 @@ cloud:
     arch_arm64: arm64
     binary: kubens
     integrity: upstream-checksum
+    osv_ecosystem: Go
+    osv_package: github.com/ahmetb/kubectx
   kubecolor:
     source: github
     owner: dotfiles-binary
@@ -439,6 +491,8 @@ cloud:
     arch_arm64: arm64
     binary: kubecolor
     integrity: upstream-checksum
+    osv_ecosystem: Go
+    osv_package: github.com/kubecolor/kubecolor
   radar:
     source: github
     owner: dotfiles-binary
@@ -451,6 +505,8 @@ cloud:
     integrity: pinned-sha256
     sha256_amd64: c667222c228c147ffc8ab818984e0a0389e3ccf2189aae45954cf0a78e5cc878
     sha256_arm64: e3bb154814c702ac31df3d99163938a347e7b510f32ea947be388323e1519d45
+    osv_ecosystem: Go
+    osv_package: github.com/skyhook-io/radar
 
 database:
   usql:
@@ -465,6 +521,8 @@ database:
     integrity: pinned-sha256
     sha256_amd64: b3046140f8f2add0e2afaaa595b824d445e933d400a00d50a1c038760d4ce13c
     sha256_arm64: 52bb8a1b9d1643ccdb79348d63626b75694d9fd3667b3f62f97f43cf51be0bab
+    osv_ecosystem: Go
+    osv_package: github.com/xo/usql
 
   iredis:
     source: pypi
@@ -517,6 +575,8 @@ system:
     integrity: pinned-sha256
     sha256_amd64: 5e8d0d368c1fd5ff57bc33ffe4440e79638427490ef4691fea6bb08c07ed03ef
     sha256_arm64: ff118acac8550758c557be31730086e6eb356c91831daea0fd1d0af4aa75c8b1
+    osv_ecosystem: NuGet
+    osv_package: git-credential-manager
 
 fonts:
   nerd_font:
@@ -585,6 +645,8 @@ ai_tools:
     sha256_amd64: e0446eb55995772eb9894bebae9a6be368d985a8b9271ee124486f9946eedd76
     sha256_arm64: baa6bb36f51d6e58561e02bbea825038a9df454f673d6d776e8bbf86f8c7850e
     integrity: pinned-sha256
+    osv_ecosystem: npm
+    osv_package: bun
   graphify:
     source: pypi
     owner: uv
@@ -640,6 +702,8 @@ media:
     integrity: pinned-sha256
     sha256_amd64: b03d4b777cf0afe61107abb4ee847b7c6539b8f5c76555fd759cd15a6c1ff604
     sha256_arm64: 12d9bb3bcabfe90c0573afac9b11e20333262872966a8769967611b578ff7328
+    osv_ecosystem: crates.io
+    osv_package: rmpc
   cava:
     source: apt
     owner: apt

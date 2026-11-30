@@ -613,6 +613,36 @@ class PolicyTests(unittest.TestCase):
                 policy.fetch("https://api.github.com/repos/cli/cli/releases/latest")
         self.assertNotIn("synthetic", str(error.exception))
 
+    def test_java_probe_with_build_avoids_false_low_warning_and_orders_builds(self):
+        settings = (
+            "Property settings:\n"
+            "    java.runtime.version = 25.0.5+8-LTS\n"
+        )
+        entry = {**self.entry("languages.java", "25.0.5+8"), "commands": ["java"], "latest": "25.0.5+8"}
+        with patch.object(policy.software, "locate", return_value=("java", "/mock/java")), \
+                patch.object(policy.software, "managed_observation", return_value={}), \
+                patch.object(policy.software.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "", settings)), \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(policy.report([entry]), [])
+        with patch.object(policy, "ownership_status", return_value="verified-dotfiles"):
+            self.assertEqual(policy.planned_action(self.entry("languages.java", "25.0.5+8", "25.0.5+8"))[1], "unchanged")
+        self.assertGreater(policy.order("25.0.5.1+1"), policy.order("25.0.5+8"))
+        self.assertLess(policy.order("1.2.3-rc1"), policy.order("1.2.3"))
+        with patch.object(policy, "get_json", return_value=[
+            {"release_name": "jdk-25.0.5+8"},
+            {"release_name": "jdk-25.0.5.1+1"},
+        ]):
+            self.assertEqual(policy.upgrade_candidate("languages.java", "25.0.5+8", "", {}), "25.0.5.1+1")
+        with patch.object(policy, "ownership_status", return_value="verified-dotfiles"), \
+                patch.object(policy.subprocess, "run", return_value=subprocess.CompletedProcess([], 1, "", "")):
+            self.assertEqual(policy.planned_action(self.entry("core.github_cli", "1.2.3", "1.2.3-rc1"))[1], "verified-dotfiles")
+        pre_entry = {**self.entry("core.github_cli", "1.2.3", "1.2.3-rc1"), "latest": "1.2.3"}
+        with patch.object(policy.software, "probe", return_value=("gh", {"version": "1.2.3-rc1"})), \
+                contextlib.redirect_stdout(io.StringIO()):
+            warnings = policy.report([pre_entry])
+        self.assertEqual(len(warnings), 1)
+        self.assertEqual(warnings[0]["severity"], "low")
+
 
 if __name__ == "__main__":
     unittest.main()

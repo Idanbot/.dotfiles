@@ -102,6 +102,60 @@ class ReleasePolicyTests(unittest.TestCase):
         }}
         self.assertEqual(releases.pypi_versions(data), ["1.3.0"])
 
+    def test_version_ordering_handles_prereleases_and_java_build_numbers(self):
+        self.assertEqual(releases.version("1.2.3-rc1"), "1.2.3-rc1")
+        self.assertEqual(releases.version("1.2.3-dev"), "1.2.3-dev")
+        self.assertGreater(releases.order("25.0.5.1+1"), releases.order("25.0.5+8"))
+        self.assertGreater(releases.order("25.0.5+11"), releases.order("25.0.5+8"))
+        self.assertGreater(releases.order("25.0.5+8"), releases.order("25.0.5"))
+        self.assertLess(releases.order("1.2.3-rc1"), releases.order("1.2.3"))
+        self.assertLess(releases.order("1.2.3-dev"), releases.order("1.2.3"))
+        self.assertLess(releases.order("3.15.0rc1"), releases.order("3.15.0"))
+        self.assertLess(releases.order("1.2.3-rc2"), releases.order("1.2.3-rc10"))
+        self.assertLess(releases.order("1.2.3-alpha"), releases.order("1.2.3-beta"))
+        self.assertGreater(releases.order("1.2.3-rc1"), releases.order("1.2.2"))
+        self.assertEqual(
+            releases.candidate_options(["25.0.5+8", "25.0.5.1+1"], "25.0.5+8", "major"),
+            [{"version": "25.0.5.1+1", "labels": ["latest-compatible", "latest-stable"]}],
+        )
+
+    def test_go_and_node_release_versions_bypass_generic_git_fallback(self):
+        go_entry = {
+            "id": "languages.go",
+            "pin": "1.27.3",
+            "version": "go1.27.3",
+            "package": {"ecosystem": "GIT", "name": "https://github.com/golang/go.git"},
+        }
+        calls = []
+
+        def fetch_go(url):
+            calls.append(url)
+            return [
+                {"version": "go1.27.4", "stable": True},
+                {"version": "go1.28rc1", "stable": False},
+            ]
+
+        self.assertEqual(releases.release_versions("languages.go", {}, fetch_go, entry=go_entry), ["1.27.4"])
+        self.assertEqual(calls, ["https://go.dev/dl/?mode=json&include=all"])
+
+        node_entry = {
+            "id": "languages.node",
+            "pin": "26.13.0",
+            "version": "v26.13.0",
+            "package": {"ecosystem": "GIT", "name": "https://github.com/nodejs/node.git"},
+        }
+        node_calls = []
+
+        def fetch_node(url):
+            node_calls.append(url)
+            return [{"version": "v26.14.0"}]
+
+        self.assertEqual(
+            releases.release_versions("languages.node", {}, fetch_node, entry=node_entry),
+            ["26.14.0"],
+        )
+        self.assertEqual(node_calls, ["https://nodejs.org/dist/index.json"])
+
 
 if __name__ == "__main__":
     unittest.main()

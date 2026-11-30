@@ -81,6 +81,8 @@ def scoped_advisory(record, package):
             exact = re.sub(r"[-_.]+", "-", actual["name"]).lower() == re.sub(
                 r"[-_.]+", "-", package["name"]
             ).lower()
+        elif package["ecosystem"] == actual.get("ecosystem") == "NuGet":
+            exact = actual["name"].lower() == package["name"].lower()
         ranges = (
             [
                 value for value in item.get("ranges", [])

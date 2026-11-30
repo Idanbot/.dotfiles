@@ -113,6 +113,10 @@ def load_metadata(path):
             for field in ("source", "owner", "integrity"):
                 if fields.get(field) in (None, "missing", "null", "unknown"):
                     raise MetadataError(f"{location}: missing {field}")
+            if bool(fields.get("osv_ecosystem")) != bool(fields.get("osv_package")):
+                raise MetadataError(
+                    f"{location}: osv_ecosystem and osv_package must be set together"
+                )
             if (
                 fields["integrity"] == "pinned-sha256"
                 and fields["source"] != "external"

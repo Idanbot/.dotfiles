@@ -15,7 +15,18 @@ version_equals 2026.8.19 2026.08.19
 version_equals 2026.08.19 2026.8.19
 version_ge 2026.08.20 2026.8.19
 [[ "$(version_compare 2026.08.18 2026.8.19)" == -1 ]]
-[[ "$(version_compare 1.2.3-rc1 1.2.3)" != 0 ]]
+[[ "$(version_compare 1.2.3-rc1 1.2.3)" == -1 ]]
+[[ "$(version_compare 1.2.3 1.2.3-rc1)" == 1 ]]
+! version_ge 1.2.3-rc1 1.2.3
+version_ge 1.2.3 1.2.3-rc1
+[[ "$(version_compare 1.2.3-rc2 1.2.3-rc10)" == -1 ]]
+[[ "$(version_compare 1.2.3-alpha 1.2.3-beta)" == -1 ]]
+[[ "$(version_compare 3.15.0rc1 3.15.0)" == -1 ]]
+[[ "$(version_compare 25.0.5.1+1 25.0.5+8)" == 1 ]]
+[[ "$(version_compare 25.0.5+8 25.0.5+11)" == -1 ]]
+[[ "$(version_compare 25.0.5 25.0.5+8)" == -1 ]]
+version_equals 25.0.5+8 25.0.5+8
+version_equals 3.0.2+9b7c8e1d 3.0.2
 version_ge 2.0.0 1.99.9
 version_ge 1.2.3 1.2.3
 ! version_ge 1.2.2 1.2.3

@@ -30,6 +30,32 @@ def advisory_id(value):
     )
 
 
+def fixed_identifier(value):
+    if not isinstance(value, str) or len(value) > 64:
+        return None
+    if numeric_version(value) == value:
+        return value
+    if re.fullmatch(r"[0-9a-fA-F]{7,64}", value):
+        return value
+    return None
+
+
+def fixed_sort_key(value, version_key):
+    if numeric_version(value) == value:
+        return (0, version_key(value), value)
+    return (1, (), value)
+
+
+def tool_coordinates(module, ident, pin, meta):
+    coords_fn = getattr(module, "coordinates", None)
+    if callable(coords_fn):
+        coords = coords_fn(ident, pin, meta)
+        if isinstance(coords, list):
+            return coords
+    single = module.coordinate(ident, pin, meta)
+    return [single] if single else []
+
+
 def validate_cache(data, root):
     if (
         not isinstance(data, dict)
@@ -71,8 +97,7 @@ def validate_cache(data, root):
                 or advisory["severity"] not in LEVELS
                 or not isinstance(advisory["fixed"], list)
                 or any(
-                    value is None or numeric_version(value) != value
-                    for value in advisory["fixed"]
+                    fixed_identifier(value) != value for value in advisory["fixed"]
                 )
             ):
                 raise ReviewError("invalid-advisory-data")
@@ -105,48 +130,92 @@ def audit(
         if not item["version"]:
             continue
         group, key = item["id"].split(".", 1)
-        query = module.coordinate(
-            item["id"], item["version"], metadata.get(group, {}).get(key, {})
+        queries = tool_coordinates(
+            module,
+            item["id"],
+            item["version"],
+            metadata.get(group, {}).get(key, {}),
         )
-        if query:
-            plans[item["id"]] = query
+        if queries:
+            plans[item["id"]] = queries
     if online:
         request = request or module.post_json
         fetch = fetch or module.get_json
-        ids = list(plans)
+        unique_queries = []
+        seen_queries = {}
+        for queries in plans.values():
+            for query in queries:
+                key = (
+                    query["package"]["ecosystem"],
+                    query["package"]["name"],
+                    query["version"],
+                )
+                if key not in seen_queries:
+                    seen_queries[key] = query
+                    unique_queries.append(query)
         results = (
             module.batch_results(
-                request(module.QUERY, {"queries": [plans[name] for name in ids]}),
-                len(ids),
+                request(module.QUERY, {"queries": unique_queries}),
+                len(unique_queries),
             )
-            if ids
+            if unique_queries
             else []
         )
-        cached_tools = []
         retrieved = {}
-        for ident, result in zip(ids, results):
-            findings = []
+        records_by_key = {}
+        for query, result in zip(unique_queries, results):
+            key = (
+                query["package"]["ecosystem"],
+                query["package"]["name"],
+                query["version"],
+            )
+            records = []
             for summary in result.get("vulns", []):
                 name = summary["id"]
                 if not advisory_id(name):
                     raise ReviewError("invalid-advisory-id")
-                vulnerability = module.fetch_advisory(
-                    name, plans[ident]["package"], fetch, retrieved
+                records.append(
+                    module.fetch_advisory(name, query["package"], fetch, retrieved)
+                )
+            records_by_key[key] = records
+        cached_tools = []
+        installed_by_id = {item["id"]: item for item in receipt["tools"]}
+        for ident, queries in plans.items():
+            combined = []
+            for query in queries:
+                key = (
+                    query["package"]["ecosystem"],
+                    query["package"]["name"],
+                    query["version"],
+                )
+                combined.extend(records_by_key[key])
+            findings = []
+            for vulnerability in module.merge_advisories(combined):
+                name = vulnerability["id"]
+                if not advisory_id(name):
+                    raise ReviewError("invalid-advisory-id")
+                fixed = sorted(
+                    {
+                        value
+                        for value in module.fixed_versions(vulnerability)
+                        if fixed_identifier(value) == value
+                    },
+                    key=lambda value: fixed_sort_key(value, module.version_key),
                 )
                 findings.append(
                     {
                         "id": name,
                         "severity": module.severity(vulnerability),
-                        "fixed": sorted(
-                            {
-                                value
-                                for value in module.fixed_versions(vulnerability)
-                                if numeric_version(value) == value
-                            }
-                        ),
+                        "fixed": fixed,
                     }
                 )
-            installed = next(item for item in receipt["tools"] if item["id"] == ident)
+            findings.sort(
+                key=lambda item: (
+                    -module.SEVERITY_RANK.get(item["severity"], -1),
+                    item["id"],
+                )
+            )
+            installed = installed_by_id[ident]
             cached_tools.append(
                 {"id": ident, "version": installed["version"], "advisories": findings}
             )

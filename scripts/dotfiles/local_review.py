@@ -57,10 +57,11 @@ def write_private(path, text):
 def numeric_version(value):
     if not isinstance(value, str) or len(value) > 64:
         return None
-    if re.fullmatch(r"\d+(?:\.\d+){1,3}(?:\+\d+)?", value):
+    if re.fullmatch(r"\d+(?:\.\d+){1,3}(?:\+\d{1,6})?", value):
         return value
     build = re.fullmatch(
-        r"(\d+\.\d+\.\d+(?:\.\d+)?)(?:\+g[0-9a-f]{7,40}|-[0-9a-f]{7,40})", value
+        r"(\d+\.\d+\.\d+(?:\.\d+)?)(?:\+g?[0-9a-fA-F]{7,40}|-[0-9a-fA-F]{7,40})",
+        value,
     )
     return build[1] if build else None
 

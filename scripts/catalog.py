@@ -124,7 +124,7 @@ PROBES.update(
         "go": ["version"],
         "gcloud": ["version", "--format=json"],
         "az": ["version", "--output", "json"],
-        "java": ["-version"],
+        "java": ["-XshowSettings:properties", "-version"],
         "terraform": ["version", "-json"],
         "gitleaks": ["version"],
         "curlie": ["version"],
@@ -229,6 +229,27 @@ def isolated_command(path, arguments):
     return args
 
 
+def parse_java_version(text):
+    """Extract Java runtime version including +build from -XshowSettings or -version output."""
+    prop = re.search(r"^\s*java\.runtime\.version\s*=\s*(\S+)\s*$", text, re.MULTILINE)
+    candidates = []
+    if prop:
+        candidates.append(prop.group(1).removesuffix("-LTS"))
+    build = re.search(
+        r"\(build\s+(\d+(?:\.\d+)*(?:\+\d+)?)(?:-LTS)?[,)\s]",
+        text,
+    )
+    if build:
+        candidates.append(build.group(1))
+    for value in candidates:
+        ga = re.fullmatch(r"(\d+)\+(\d+)", value)
+        if ga:
+            return f"{ga.group(1)}.0.0+{ga.group(2)}"
+        if re.fullmatch(r"\d+(?:\.\d+)+(?:\+\d+)?(?:-[\w.-]+)?", value):
+            return value
+    return None
+
+
 def probe(entry, isolated=False):
     command, path = locate(entry)
     record = {
@@ -269,24 +290,28 @@ def probe(entry, isolated=False):
                 record["probe"] = "isolation-or-probe-failed" if isolated else "failed"
             else:
                 text = output.stdout + output.stderr
-                if command in {"gcloud", "az", "kubectl", "terraform"}:
-                    data = json.loads(output.stdout)
-                    if command == "gcloud":
-                        text = data.get("Google Cloud SDK", "")
-                    elif command == "az":
-                        text = data.get("azure-cli", "")
-                    elif command == "terraform":
-                        text = data.get("terraform_version", "")
-                    else:
-                        text = data.get("clientVersion", {}).get("gitVersion", "")
-                match = re.search(
-                    r"(?<![\d.])\d+\.\d+(?:\.\d+)*(?:[+.-][\w.-]+)?",
-                    text,
-                )
-                record.update(
-                    version=match.group() if match else None,
-                    probe="ok" if match else "unknown",
-                )
+                parsed = parse_java_version(text) if command == "java" else None
+                if parsed is not None:
+                    record.update(version=parsed, probe="ok")
+                else:
+                    if command in {"gcloud", "az", "kubectl", "terraform"}:
+                        data = json.loads(output.stdout)
+                        if command == "gcloud":
+                            text = data.get("Google Cloud SDK", "")
+                        elif command == "az":
+                            text = data.get("azure-cli", "")
+                        elif command == "terraform":
+                            text = data.get("terraform_version", "")
+                        else:
+                            text = data.get("clientVersion", {}).get("gitVersion", "")
+                    match = re.search(
+                        r"(?<![\d.])\d+\.\d+(?:\.\d+)*(?:[+.-][\w.-]+)?",
+                        text,
+                    )
+                    record.update(
+                        version=match.group() if match else None,
+                        probe="ok" if match else "unknown",
+                    )
         except subprocess.TimeoutExpired:
             record["probe"] = "timeout"
         except (OSError, UnicodeError, ValueError, TypeError, AttributeError):

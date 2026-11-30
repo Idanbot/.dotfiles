@@ -255,6 +255,43 @@ print('isolated 1.2.3')
             self.assertEqual(catalog.locate({"commands": ["fzf"]}), ("fzf", str(binary)))
         self.assertEqual(catalog.PROBES["k9s"], ["version", "--short"])
         self.assertEqual(catalog.PROBES["kubecolor"], ["--kubecolor-version"])
+        self.assertEqual(catalog.PROBES["java"], ["-XshowSettings:properties", "-version"])
+
+    def test_java_probe_captures_build_metadata_and_fallbacks(self):
+        entry = {"id": "languages.java", "commands": ["java"]}
+        cases = [
+            (
+                'Property settings:\n'
+                '    java.home = /home/user/.local/share/dotfiles/tools/java/current\n'
+                '    java.runtime.version = 25.0.5+8-LTS\n',
+                'openjdk version "25.0.5" 2026-10-20\n',
+                "25.0.5+8",
+            ),
+            (
+                "Property settings:\n    java.runtime.version = 25.0.5.1+1-LTS\n",
+                "",
+                "25.0.5.1+1",
+            ),
+            (
+                "Property settings:\n    java.runtime.version = 25+36-LTS\n",
+                "",
+                "25.0.0+36",
+            ),
+            (
+                "",
+                'openjdk version "25.0.5" 2026-10-20\n'
+                'OpenJDK Runtime Environment Temurin-25.0.5+8 (build 25.0.5+8-LTS, mixed mode)\n',
+                "25.0.5+8",
+            ),
+            ("", "99.99.99\n", "99.99.99"),
+        ]
+        for stderr, stdout, expected in cases:
+            with self.subTest(expected=expected), \
+                    patch.object(catalog, "locate", return_value=("java", "/mock/java")), \
+                    patch.object(catalog, "managed_observation", return_value={}), \
+                    patch.object(catalog.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, stdout, stderr)) as run:
+                self.assertEqual(catalog.probe(entry)[1]["version"], expected)
+                self.assertEqual(run.call_args.args[0], ["/mock/java", "-XshowSettings:properties", "-version"])
 
     def test_refresh_private_snapshot(self):
         with patch.dict(os.environ, self.env), patch.object(catalog, "probe", return_value=("fixture.tool", {"version": "1.2.3", "path": "/mock/tool"})):
