@@ -85,22 +85,26 @@ cmp "$TMP_ROOT/first" "$TMP_ROOT/second"
       printf '%s\n' "$primary_sha"
     fi
   }
-  DOTFILES_DOWNLOAD_CACHE=0 download_vendor_installer codex_cli "$TMP_ROOT/vendor-preflight" >/dev/null
-  DOTFILES_DOWNLOAD_CACHE=0 download_vendor_installer codex_cli "$TMP_ROOT/vendor-execution" >/dev/null
+  unset DOTFILES_DOWNLOAD_CACHE
+  download_vendor_installer codex_cli "$TMP_ROOT/vendor-preflight" >/dev/null
+  download_vendor_installer codex_cli "$TMP_ROOT/vendor-execution" >/dev/null
   cmp "$TMP_ROOT/vendor-preflight" "$TMP_ROOT/vendor-execution"
   [[ "$(request_count primary)" == 1 ]]
+  DOTFILES_DOWNLOAD_CACHE=0 download_vendor_installer codex_cli "$TMP_ROOT/vendor-uncached" >/dev/null
+  cmp "$TMP_ROOT/vendor-preflight" "$TMP_ROOT/vendor-uncached"
+  [[ "$(request_count primary)" == 2 ]]
 )
 
 printf 'corrupt\n' >"$DOTFILES_DOWNLOAD_CACHE_DIR/sha256/$primary_sha"
 download_verified https://example.invalid/primary "$TMP_ROOT/recovered" \
   "sha256:$primary_sha" primary >/dev/null
 cmp "$MOCK_STATE/primary" "$TMP_ROOT/recovered"
-[[ "$(request_count primary)" == 2 ]]
+[[ "$(request_count primary)" == 3 ]]
 
 DOTFILES_DOWNLOAD_CACHE=0 download_verified \
   https://example.invalid/primary "$TMP_ROOT/uncached" \
   "sha256:$primary_sha" primary >/dev/null
-[[ "$(request_count primary)" == 3 ]]
+[[ "$(request_count primary)" == 4 ]]
 
 download_verified https://example.invalid/manifest-asset "$TMP_ROOT/manifest-first" \
   https://example.invalid/checksums.txt manifest-asset >/dev/null
@@ -169,7 +173,7 @@ download_verified https://example.invalid/manifest-asset "$TMP_ROOT/manifest-ref
 "$DOTFILES_DIR/scripts/download-cache.sh" prune 30 >/dev/null
 [[ -f "$DOTFILES_DOWNLOAD_CACHE_DIR/sha256/$primary_sha" ]]
 [[ -f "$DOTFILES_DOWNLOAD_CACHE_DIR/verification/$manifest_key.sha256" ]]
-[[ "$(request_count primary)" == 3 && "$(request_count checksums.txt)" == 2 ]]
+[[ "$(request_count primary)" == 4 && "$(request_count checksums.txt)" == 2 ]]
 
 # Idle verification content and digest are one entry, even with different ages.
 touch -d '45 days ago' "$DOTFILES_DOWNLOAD_CACHE_DIR/sha256/$primary_sha" \

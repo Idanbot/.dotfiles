@@ -174,6 +174,7 @@ def check(root):
     registry = json.loads((root / "tests/suites.json").read_text())
     updater_paths = {
         "tests/test-package-metadata.sh",
+        "tests/test-update-externals.sh",
         "tests/test-update-packages.sh",
         "tests/test-update-integrity-failure.sh",
     }

@@ -10,6 +10,7 @@ EXTERNALS_FILE="${DOTFILES_EXTERNALS_FILE:-$DOTFILES_SOURCE_DIR/.chezmoiexternal
 REPORT="${DOTFILES_UPDATE_REPORT:-$DOTFILES_SOURCE_DIR/.version-update-report}"
 MODE=check
 APPLY_ALL=false
+INCLUDE_MUTABLE_SCRIPTS=false
 FAIL_ON_UPDATES=false
 REPORT_EXPLICIT=false
 TARGETS=()
@@ -18,16 +19,17 @@ usage() {
   cat <<'EOF'
 Usage:
   scripts/update-packages.sh --check [--report PATH]
-  scripts/update-packages.sh --apply-all [--report PATH]
+  scripts/update-packages.sh --apply-all [--include-mutable-scripts] [--report PATH]
   scripts/update-packages.sh --apply SECTION.TOOL[@VERSION] [...] [--report PATH]
 
 Options:
-  --check             Report available updates without changing files (default).
-  --apply-all         Apply every fully verified update in the report.
-  --apply TOOL...     Apply named updates; @VERSION pins the reviewed candidate.
-  --report PATH       Write the Markdown report to PATH.
-  --fail-on-updates   Return exit status 3 when check mode finds updates.
-  -h, --help          Show this help.
+  --check                     Report available updates without changing files (default).
+  --apply-all                 Apply every non-mutable fully verified update in the report.
+  --include-mutable-scripts   Include mutable vendor install scripts when using --apply-all.
+  --apply TOOL...             Apply named updates; @VERSION pins the reviewed candidate.
+  --report PATH               Write the Markdown report to PATH.
+  --fail-on-updates           Return exit status 3 when check mode finds updates.
+  -h, --help                  Show this help.
 
 All apply modes update packages.yaml, pinned checksums in packages.meta.yaml,
 packages.lock, README.md, and docs/tool-inventory.md as one reviewed change set.
@@ -48,6 +50,10 @@ while (($#)); do
     --apply-all)
       MODE=apply
       APPLY_ALL=true
+      shift
+      ;;
+    --include-mutable-scripts)
+      INCLUDE_MUTABLE_SCRIPTS=true
       shift
       ;;
     --apply)
@@ -97,7 +103,8 @@ WARNINGS="$WORK_DIR/warnings"
 touch "$PLAN" "$WARNINGS"
 trap 'rm -rf "$WORK_DIR"' EXIT
 
-CURL_ARGS=(--proto '=https' --tlsv1.2 --retry 3 --retry-all-errors -fsSL)
+CURL_ARGS=(--proto '=https' --tlsv1.2 --connect-timeout 20 --max-time 180 --retry 3 --retry-all-errors -fsSL)
+AWS_CLI_FINGERPRINT="FB5DB77FD5C118B80511ADA8A6310ACC4672475C"
 GITHUB_API_TOKEN="${GITHUB_TOKEN:-${GH_TOKEN:-}}"
 if [[ -z "$GITHUB_API_TOKEN" ]] && command -v gh >/dev/null 2>&1; then
   GITHUB_API_TOKEN="$(gh auth token 2>/dev/null || true)"
@@ -261,6 +268,27 @@ external_archive_checksum() {
   sha256sum "$tmp" | awk '{print $1}'
 }
 
+aws_cli_verified_sha() (
+  local version="$1" arch="$2" key_file gpg_home url archive sig fingerprint
+  key_file="$DOTFILES_SOURCE_DIR/scripts/keys/aws-cli.asc"
+  [[ -f "$key_file" ]] || return 1
+  command -v gpg >/dev/null 2>&1 || return 1
+  gpg_home="$(mktemp -d "$WORK_DIR/aws-gpg.XXXXXX")"
+  trap 'rm -rf -- "$gpg_home"' EXIT
+  chmod 700 "$gpg_home"
+  gpg --batch --homedir "$gpg_home" --import "$key_file" >/dev/null 2>&1 || return 1
+  fingerprint="$(gpg --batch --homedir "$gpg_home" --with-colons --fingerprint |
+    awk -F: '$1 == "fpr" { print $10; exit }')"
+  [[ "$fingerprint" == "$AWS_CLI_FINGERPRINT" ]] || return 1
+  url="https://awscli.amazonaws.com/awscli-exe-linux-${arch}-${version}.zip"
+  archive="$gpg_home/awscli.zip"
+  sig="$gpg_home/awscli.zip.sig"
+  curl "${CURL_ARGS[@]}" -o "$archive" "$url" || return 1
+  curl "${CURL_ARGS[@]}" -o "$sig" "$url.sig" || return 1
+  gpg --batch --homedir "$gpg_home" --verify "$sig" "$archive" >/dev/null 2>&1 || return 1
+  sha256sum "$archive" | awk '{ print $1 }'
+)
+
 direct_checksum_supported() {
   case "$1" in
     languages.go | languages.node | languages.java | cloud.kubectl | cloud.helm | cloud.terraform | cloud.aws_cli) return 0 ;;
@@ -306,10 +334,8 @@ direct_checksums() {
       arm="$(checksum_for_asset /dev/stdin "terraform_${version}_linux_arm64.zip" <<<"$sums")" || return 1
       ;;
     cloud.aws_cli)
-      amd="$(curl "${CURL_ARGS[@]}" "https://awscli.amazonaws.com/awscli-exe-linux-x86_64-${version}.zip" |
-        sha256sum | awk '{print $1}')" || return 1
-      arm="$(curl "${CURL_ARGS[@]}" "https://awscli.amazonaws.com/awscli-exe-linux-aarch64-${version}.zip" |
-        sha256sum | awk '{print $1}')" || return 1
+      amd="$(aws_cli_verified_sha "$version" x86_64)" || return 1
+      arm="$(aws_cli_verified_sha "$version" aarch64)" || return 1
       ;;
     *) return 1 ;;
   esac
@@ -385,15 +411,17 @@ integrity_pair() {
   printf '%s\t%s\n' "$old" "$new"
 }
 
+is_mutable_install_script() {
+  [[ "$(metadata_value "$1" "$2" source)" == install_script ]]
+}
+
 add_candidate() {
   local section="$1" key="$2" latest="$3" old_integrity="${4:-}" new_integrity="${5:-}"
-  local force="${6:-false}" id current integrity pair accepted_version
+  local force="${6:-false}" id current integrity pair
   id="$section.$key"
   wanted "$id" || return 0
   current="$(package_version "$section" "$key")"
   latest="${latest#v}"
-  accepted_version="$(requested_version "$id" 2>/dev/null || true)"
-  [[ -z "$accepted_version" ]] || latest="${accepted_version#v}"
   [[ -n "$latest" && "$latest" != null ]] || {
     warn "Could not resolve latest version for $id"
     return 0
@@ -415,10 +443,19 @@ add_candidate() {
 }
 
 audit_github() {
-  local section="$1" key="$2" repo="$3" latest template
+  local section="$1" key="$2" repo="$3" latest template requested
   wanted "$section.$key" || return 0
-  template="$(metadata_value "$section" "$key" tag_template 'v{version}')"
-  latest="$(github_latest_version "$repo" "$template" 2>/dev/null)" || latest=""
+  requested="$(requested_version "$section.$key" 2>/dev/null || true)"
+  if [[ -n "$requested" ]]; then
+    if ! latest="$(/usr/bin/python3 "$DOTFILES_SOURCE_DIR/scripts/install-policy.py" candidate \
+      --source "$DOTFILES_SOURCE_DIR" --tool "$section.$key" --version "$requested" 2>/dev/null)"; then
+      warn "Could not resolve eligible release for $section.$key@$requested"
+      return 0
+    fi
+  else
+    template="$(metadata_value "$section" "$key" tag_template 'v{version}')"
+    latest="$(github_latest_version "$repo" "$template" 2>/dev/null)" || latest=""
+  fi
   add_candidate "$section" "$key" "$latest"
 }
 
@@ -436,9 +473,14 @@ audit_registry() {
 }
 
 audit_mutable_url() {
-  local section="$1" key="$2" url="$3" id old_sha new_sha tmp
+  local section="$1" key="$2" url="$3" id old_sha new_sha tmp requested
   id="$section.$key"
   wanted "$id" || return 0
+  requested="$(requested_version "$id" 2>/dev/null || true)"
+  if [[ -n "$requested" && "$requested" != standalone ]]; then
+    warn "Mutable installer $id cannot be pinned to version $requested; omit @VERSION after reviewing script content"
+    return 0
+  fi
   old_sha="$(metadata_value "$section" "$key" sha256)"
   tmp="$WORK_DIR/content-$(sha256sum <<<"$url" | awk '{print $1}')"
   if ! curl "${CURL_ARGS[@]}" -o "$tmp" "$url"; then
@@ -451,18 +493,22 @@ audit_mutable_url() {
 }
 
 load_fixture() {
-  local id latest old_integrity new_integrity force section key
+  local id latest old_integrity new_integrity force section key accepted_version
   while IFS=$'\t' read -r id latest old_integrity new_integrity force; do
     [[ -n "$id" && "${id:0:1}" != '#' ]] || continue
     section="${id%%.*}"
     key="${id#*.}"
     [[ "$section" != "$key" ]] || die "invalid fixture tool id: $id"
+    if accepted_version="$(requested_version "$id")"; then
+      [[ "${accepted_version#v}" == "${latest#v}" ]] || continue
+    fi
     add_candidate "$section" "$key" "$latest" "$old_integrity" "$new_integrity" "${force:-false}"
   done <"$DOTFILES_UPGRADE_FIXTURE"
 }
 
 run_live_audit() {
-  local latest section key source reference node proposed_node targets="$WORK_DIR/audit-targets.tsv"
+  local latest section key source reference node proposed_node requested targets="$WORK_DIR/audit-targets.tsv"
+  local -a args=()
   node="$(package_version languages node)"
   PYTHONPATH="$DOTFILES_SOURCE_DIR/scripts${PYTHONPATH:+:$PYTHONPATH}" \
     /usr/bin/python3 -B - "$PACKAGES_FILE" "$META_FILE" "$DOTFILES_SOURCE_DIR/scripts/update-policy.json" >"$targets" <<'PYTARGETS'
@@ -492,8 +538,14 @@ PYTARGETS
       install_script) audit_mutable_url "$section" "$key" "$reference" ;;
       manual) warn "No automatic upgrade route for $section.$key; review its source manually" ;;
       candidate)
-        latest="$(/usr/bin/python3 "$DOTFILES_SOURCE_DIR/scripts/install-policy.py" candidate \
-          --source "$DOTFILES_SOURCE_DIR" --tool "$section.$key" 2>/dev/null)" || latest=""
+        requested="$(requested_version "$section.$key" 2>/dev/null || true)"
+        args=(candidate --source "$DOTFILES_SOURCE_DIR" --tool "$section.$key")
+        [[ -z "$requested" ]] || args+=(--version "$requested")
+        if ! latest="$(/usr/bin/python3 "$DOTFILES_SOURCE_DIR/scripts/install-policy.py" \
+          "${args[@]}" 2>/dev/null)"; then
+          warn "Could not resolve eligible release for $section.$key${requested:+@$requested}"
+          continue
+        fi
         add_candidate "$section" "$key" "$latest"
         if [[ "$section.$key" == languages.node ]]; then
           proposed_node="$(awk -F '\t' '$1 == "languages.node" { print $5; exit }' "$PLAN")"
@@ -530,7 +582,7 @@ format_integrity_delta() {
 }
 
 write_report() {
-  local generated id section key current latest integrity delta count
+  local generated id section key current latest integrity delta count has_mutable=false
   generated="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
   count="$(wc -l <"$PLAN")"
   {
@@ -548,9 +600,17 @@ write_report() {
       printf 'Review this report, then run one of:\n\n'
       printf '```bash\n./scripts/update-packages.sh --apply-all\n'
       while IFS=$'\t' read -r id section key current latest integrity delta; do
-        printf './scripts/update-packages.sh --apply %s@%s\n' "$id" "$latest"
+        if is_mutable_install_script "$section" "$key"; then
+          has_mutable=true
+          printf './scripts/update-packages.sh --apply %s\n' "$id"
+        else
+          printf './scripts/update-packages.sh --apply %s@%s\n' "$id" "$latest"
+        fi
       done <"$PLAN"
       printf '```\n\n'
+      if [[ "$has_mutable" == true ]]; then
+        printf 'Mutable vendor install scripts (`source: install_script`) are excluded from `--apply-all` by default; inspect upstream script changes and apply explicitly with `--apply SECTION.TOOL` or `--apply-all --include-mutable-scripts`.\n\n'
+      fi
       printf 'Review the resulting diff, run Docker verification, then commit and push the accepted manifest changes.\n'
     elif [[ -s "$WARNINGS" ]]; then
       printf 'No updates were fully resolved. Review the warnings before treating the repository as current.\n'
@@ -571,14 +631,23 @@ cat "$REPORT"
 
 apply_plan() {
   local selected="$WORK_DIR/selected.tsv" target found backup
+  local id section key current latest integrity delta
   : >"$selected"
   if [[ "$APPLY_ALL" == true ]]; then
-    awk -F '\t' '$7 !~ /(^| -> )(unresolved|manual-refresh-required)($| -> )/ { print }' \
-      "$PLAN" >"$selected"
-    awk -F '\t' '$7 ~ /(^| -> )(unresolved|manual-refresh-required)($| -> )/ { print $1 " " $4 " -> " $5 }' \
-      "$PLAN" | while read -r id versions; do
-      warn "Skipping $id $versions: integrity metadata is unresolved; review and select only after verifying checksum"
-    done
+    while IFS=$'\t' read -r id section key current latest integrity delta; do
+      if [[ " -> $delta -> " == *" -> unresolved -> "* ||
+        " -> $delta -> " == *" -> manual-refresh-required -> "* ]]; then
+        warn "Skipping $id $current -> $latest: integrity metadata is unresolved; review and select only after verifying checksum"
+        continue
+      fi
+      if [[ "$INCLUDE_MUTABLE_SCRIPTS" != true ]] && is_mutable_install_script "$section" "$key"; then
+        warn "Skipping $id: mutable vendor install script requires manual review; inspect upstream script and run --apply $id or --apply-all --include-mutable-scripts"
+        continue
+      fi
+      printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+        "$id" "$section" "$key" "$current" "$latest" "$integrity" "$delta" >>"$selected"
+    done <"$PLAN"
+    write_report
   else
     for target in "${TARGETS[@]}"; do
       target="${target%@*}"

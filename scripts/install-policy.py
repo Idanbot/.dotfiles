@@ -137,22 +137,129 @@ def checksum(text, asset):
     raise ValueError(f"No SHA256 found for {asset}")
 
 
+def github_release_by_tag(repo, requested, tag_template=None):
+    template = tag_template or (
+        "azure-cli-{version}" if repo == "Azure/azure-cli" else "v{version}"
+    )
+    tag = template.format(version=requested)
+    release = get_json(f"https://api.github.com/repos/{repo}/releases/tags/{tag}")
+    parsed = release_version(release, tag_template)
+    if parsed != requested:
+        raise ValueError("Requested version is not an eligible stable release")
+    return parsed
+
+
 def upgrade_candidate(ident, baseline, node, meta, requested=None):
+    if requested is not None and not stable(requested):
+        raise ValueError("Requested version is not an eligible stable release")
     policies = releases.update_rules(ROOT / "scripts/update-policy.json")
     rule = policies.get(ident, "stable")
     entry = {"id": ident, "requested": baseline}
     if ident == "languages.java":
-        feature = order(baseline)[0]
-        data = get_json(f"https://api.adoptium.net/v3/assets/latest/{feature}/hotspot?architecture=x64&image_type=jdk&os=linux")
+        if requested is not None:
+            feature = order(requested)[0]
+            data = get_json(
+                f"https://api.adoptium.net/v3/assets/feature_releases/{feature}/ga"
+                "?architecture=x64&heap_size=normal&image_type=jdk&jvm_impl=hotspot&os=linux&vendor=eclipse"
+            )
+        else:
+            feature = order(baseline)[0]
+            data = get_json(
+                f"https://api.adoptium.net/v3/assets/latest/{feature}/hotspot"
+                "?architecture=x64&image_type=jdk&os=linux"
+            )
         candidates = [item["release_name"].removeprefix("jdk-") for item in data]
-    elif ident == "cloud.kubectl" and rule == "minor":
-        line = ".".join(str(part) for part in order(baseline)[:2])
-        candidates = [fetch(f"https://dl.k8s.io/release/stable-{line}.txt").strip().removeprefix("v")]
+    elif ident == "cloud.kubectl":
+        if requested is not None:
+            candidates = []
+            req_line = ".".join(str(part) for part in order(requested)[:2])
+            for url in (
+                f"https://dl.k8s.io/release/stable-{req_line}.txt",
+                "https://dl.k8s.io/release/stable.txt",
+            ):
+                try:
+                    candidates.append(fetch(url).strip().removeprefix("v"))
+                except ValueError:
+                    pass
+                if requested in candidates:
+                    break
+            if requested not in candidates:
+                try:
+                    digest = fetch(
+                        f"https://dl.k8s.io/release/v{requested}/bin/linux/amd64/kubectl.sha256"
+                    ).strip()
+                    if re.fullmatch(r"[0-9a-fA-F]{64}", digest):
+                        candidates.append(requested)
+                except ValueError:
+                    pass
+        elif rule == "minor":
+            line = ".".join(str(part) for part in order(baseline)[:2])
+            candidates = [
+                fetch(f"https://dl.k8s.io/release/stable-{line}.txt").strip().removeprefix("v")
+            ]
+        else:
+            candidates = [upstream(entry, meta)[0]]
+    elif ident in {"languages.rust", "languages.cargo"} and requested is not None:
+        candidates = []
+        try:
+            candidates.append(upstream(entry, meta)[0])
+        except ValueError:
+            pass
+        if requested not in candidates:
+            try:
+                data = tomllib.loads(
+                    fetch(f"https://static.rust-lang.org/dist/channel-rust-{requested}.toml")
+                )
+                candidates.append(data["pkg"]["rust"]["version"].split()[0])
+            except (ValueError, KeyError, tomllib.TOMLDecodeError):
+                pass
+    elif ident == "cloud.aws_cli" and requested is not None:
+        candidates = []
+        try:
+            tags = get_json("https://api.github.com/repos/aws/aws-cli/tags?per_page=100")
+            candidates.extend(item["name"].removeprefix("v") for item in tags)
+        except (ValueError, KeyError, TypeError):
+            pass
+        if requested not in candidates and order(requested)[0] == 2:
+            try:
+                candidates.extend(
+                    re.findall(
+                        r"^([0-9]+\.[0-9]+\.[0-9]+)\r?$",
+                        fetch("https://raw.githubusercontent.com/aws/aws-cli/v2/CHANGELOG.rst"),
+                        re.M,
+                    )
+                )
+            except ValueError:
+                pass
+        if requested not in candidates:
+            try:
+                ref = get_json(f"https://api.github.com/repos/aws/aws-cli/git/ref/tags/{requested}")
+                if isinstance(ref, dict) and ref.get("ref") == f"refs/tags/{requested}":
+                    candidates.append(requested)
+            except (ValueError, TypeError):
+                pass
     else:
         candidates = releases.release_versions(ident, meta, get_json, node=node)
         if candidates is None:
-            candidates = [upstream(entry, meta, major=order(baseline)[0])[0]
-                          if rule == "major" else upstream(entry, meta)[0]]
+            if requested is not None:
+                repo = (
+                    "hashicorp/terraform"
+                    if ident == "cloud.terraform"
+                    else "Azure/azure-cli"
+                    if ident == "cloud.azure_cli"
+                    else meta.get("repo")
+                )
+                candidates = (
+                    [github_release_by_tag(repo, requested, meta.get("tag_template"))]
+                    if repo
+                    else [upstream(entry, meta)[0]]
+                )
+            else:
+                candidates = [
+                    upstream(entry, meta, major=order(baseline)[0])[0]
+                    if rule == "major"
+                    else upstream(entry, meta)[0]
+                ]
     return releases.latest_compatible(candidates, baseline, rule, requested=requested)
 
 

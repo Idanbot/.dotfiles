@@ -1005,8 +1005,13 @@ Accept every fully resolved update, or only selected tools:
 ```
 
 The report includes old/candidate versions and integrity deltas. Prefer its
-version-qualified approval commands to avoid accepting a later upstream release.
-Apply updates the manifests, lock file, and generated inventory together.
+version-qualified approval commands to avoid accepting a later upstream release;
+`--apply SECTION.TOOL@VERSION` validates explicit versions through
+`scripts/install-policy.py`. Mutable vendor install scripts (`source:
+install_script`) are excluded from `--apply-all` by default and require
+explicit `--apply SECTION.TOOL` or `--apply-all --include-mutable-scripts`
+after reviewing upstream script changes. Apply updates the manifests, lock file,
+and generated inventory together.
 
 Regenerate derived files after manual manifest edits:
 

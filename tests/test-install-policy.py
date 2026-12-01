@@ -643,6 +643,54 @@ class PolicyTests(unittest.TestCase):
         self.assertEqual(len(warnings), 1)
         self.assertEqual(warnings[0]["severity"], "low")
 
+    def test_explicit_requested_allows_cross_major_and_rejects_invalid_releases(self):
+        with patch.object(policy, "get_json", return_value=[{"release_name": "jdk-27.0.0+35"}]) as get_json:
+            self.assertEqual(policy.upgrade_candidate("languages.java", "25.0.5+8", "", {}, requested="27.0.0+35"), "27.0.0+35")
+        self.assertIn("/feature_releases/27/ga", get_json.call_args.args[0])
+        with patch.object(policy, "get_json", return_value=[{"release_name": "jdk-27.0.0+35"}]), \
+                self.assertRaisesRegex(ValueError, "eligible stable"):
+            policy.upgrade_candidate("languages.java", "25.0.5+8", "", {}, requested="27.0.0-ea+1")
+
+        def fetch_kubectl(url):
+            if url.endswith("/stable-1.38.txt"):
+                return "v1.38.0\n"
+            raise ValueError("unavailable")
+
+        with patch.object(policy, "fetch", side_effect=fetch_kubectl):
+            self.assertEqual(policy.upgrade_candidate("cloud.kubectl", "1.37.2", "", {}, requested="1.38.0"), "1.38.0")
+            with self.assertRaisesRegex(ValueError, "eligible stable"):
+                policy.upgrade_candidate("cloud.kubectl", "1.37.2", "", {}, requested="1.38.0-rc.1")
+            with self.assertRaisesRegex(ValueError, "eligible stable"):
+                policy.upgrade_candidate("cloud.kubectl", "1.37.2", "", {}, requested="9.9.9")
+
+        for ident, repo in (("cloud.terraform", "hashicorp/terraform"),
+                            ("cloud.helm", "helm/helm"),
+                            ("core.github_cli", "cli/cli")):
+            meta = {"source": "github", "repo": repo}
+            with self.subTest(ident=ident):
+                with patch.object(policy, "get_json", return_value=release("v5.0.0")) as gh_get:
+                    self.assertEqual(policy.upgrade_candidate(ident, "1.0.0", "", meta, requested="5.0.0"), "5.0.0")
+                self.assertIn(f"/repos/{repo}/releases/tags/v5.0.0", gh_get.call_args.args[0])
+                for bad in (release("v5.0.0", draft=True), release("v5.0.0", prerelease=True)):
+                    with patch.object(policy, "get_json", return_value=bad), \
+                            self.assertRaisesRegex(ValueError, "eligible stable"):
+                        policy.upgrade_candidate(ident, "1.0.0", "", meta, requested="5.0.0")
+
+        with patch.object(policy, "fetch", side_effect=[
+            '[pkg.rust]\nversion = "1.99.1 (fixture)"\n',
+            '[pkg.rust]\nversion = "1.98.0 (fixture)"\n',
+        ]):
+            self.assertEqual(policy.upgrade_candidate("languages.rust", "1.97.0", "", {}, requested="1.98.0"), "1.98.0")
+        with self.assertRaisesRegex(ValueError, "eligible stable"):
+            policy.upgrade_candidate("languages.rust", "1.97.0", "", {}, requested="1.99.0-beta.1")
+
+        with patch.object(policy, "get_json", return_value=[{"name": "3.0.0"}, {"name": "2.39.6"}]):
+            self.assertEqual(policy.upgrade_candidate("cloud.aws_cli", "2.39.6", "", {}, requested="3.0.0"), "3.0.0")
+        with patch.object(policy, "get_json", return_value=[{"name": "2.39.6"}]), \
+                patch.object(policy, "fetch", side_effect=ValueError("unavailable")):
+            with self.assertRaisesRegex(ValueError, "eligible stable"):
+                policy.upgrade_candidate("cloud.aws_cli", "2.39.6", "", {}, requested="9.9.9")
+
 
 if __name__ == "__main__":
     unittest.main()

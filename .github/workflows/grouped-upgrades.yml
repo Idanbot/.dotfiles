@@ -37,13 +37,15 @@ jobs:
       - name: Install update prerequisites
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y jq yq python3 python3-yaml
+          sudo apt-get install -y gnupg jq yq python3 python3-yaml
       - name: Resolve and apply one grouped update set
         id: upgrades
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           UPGRADE_REPORT: ${{ runner.temp }}/grouped-upgrades.md
         run: |
+          # Mutable vendor install scripts (source: install_script) are excluded from
+          # --apply-all by default and require explicit manual review before application.
           ./scripts/update-packages.sh --apply-all --report "$UPGRADE_REPORT"
           python3 scripts/install-policy.py recommendations >>"$UPGRADE_REPORT"
           cat "$UPGRADE_REPORT" >>"$GITHUB_STEP_SUMMARY"

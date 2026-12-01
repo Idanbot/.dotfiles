@@ -123,6 +123,7 @@ exit "$FIXTURE_EXIT"
         matrix = workflow["jobs"]["contracts"]["strategy"]["matrix"]["include"]
         updater_tests = {
             "tests/test-package-metadata.sh": 0,
+            "tests/test-update-externals.sh": 0,
             "tests/test-update-packages.sh": 0,
             "tests/test-update-integrity-failure.sh": 0,
         }

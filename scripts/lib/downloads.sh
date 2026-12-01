@@ -261,8 +261,8 @@ download_verified_direct() {
 
 download_vendor_installer() {
   local tool="$1" destination="$2"
-  # Both phases use the same content-addressed cache and revalidate every read.
-  DOTFILES_DOWNLOAD_CACHE=1 download_verified \
+  # Both phases share the content-addressed cache by default and revalidate every read.
+  DOTFILES_DOWNLOAD_CACHE="${DOTFILES_DOWNLOAD_CACHE:-1}" download_verified \
     "$(package_metadata ai_tools "$tool" url)" "$destination" \
     "sha256:$(package_metadata ai_tools "$tool" sha256)" "$tool.sh"
 }

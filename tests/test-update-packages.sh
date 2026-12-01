@@ -128,18 +128,26 @@ pass "selective apply updates one version and both architecture checksums"
 
 all_repo="$TMP_ROOT/all"
 copy_repo "$all_repo"
+current_codex_sha="$(sed -n '/^  codex_cli:/,/^  [a-z_]*:/s/^    sha256: //p' "$all_repo/packages.meta.yaml" | head -1)"
+current_antigravity_sha="$(sed -n '/^  antigravity_cli:/,/^  [a-z_]*:/s/^    sha256: //p' "$all_repo/packages.meta.yaml" | head -1)"
 DOTFILES_SOURCE_DIR="$all_repo" DOTFILES_UPGRADE_FIXTURE="$fixture" \
   "$all_repo/scripts/update-packages.sh" --apply-all \
-  --report "$all_repo/upgrade-report.md" >/dev/null
+  --report "$all_repo/upgrade-report.md" >"$TMP_ROOT/apply-all.out" 2>&1
 grep -Fq '  eza: "0.7.5"' "$all_repo/packages.yaml" || fail "apply-all omitted eza"
 grep -Fq '  kitty: "0.48.2"' "$all_repo/packages.yaml" || fail "apply-all omitted Kitty"
 grep -Fq "    sha256_amd64: $new_kitty_amd64" "$all_repo/packages.meta.yaml" || fail "apply-all omitted Kitty amd64 checksum"
 grep -Fq "    sha256_arm64: $new_kitty_arm64" "$all_repo/packages.meta.yaml" || fail "apply-all omitted Kitty arm64 checksum"
 grep -Fq '  claude_cli: "2.1.207"' "$all_repo/packages.yaml" || fail "apply-all omitted Claude CLI"
-grep -Fq "    sha256: $new_codex_sha" "$all_repo/packages.meta.yaml" ||
-  fail "apply-all omitted mutable installer checksum"
-grep -Fq "    sha256: $new_antigravity_sha" "$all_repo/packages.meta.yaml" ||
-  fail "apply-all omitted Antigravity installer checksum"
+grep -Fq "    sha256: $current_codex_sha" "$all_repo/packages.meta.yaml" ||
+  fail "apply-all unexpectedly modified mutable codex_cli checksum without opt-in"
+grep -Fq "    sha256: $current_antigravity_sha" "$all_repo/packages.meta.yaml" ||
+  fail "apply-all unexpectedly modified mutable antigravity_cli checksum without opt-in"
+grep -Fq "Skipping ai_tools.codex_cli: mutable vendor install script" "$TMP_ROOT/apply-all.out" ||
+  fail "apply-all omitted skip warning for codex_cli"
+grep -Fq "Skipping ai_tools.antigravity_cli: mutable vendor install script" "$TMP_ROOT/apply-all.out" ||
+  fail "apply-all omitted skip warning for antigravity_cli"
+grep -Fq './scripts/update-packages.sh --apply ai_tools.codex_cli' "$all_repo/upgrade-report.md" ||
+  fail "report omitted explicit --apply guidance for mutable installer"
 grep -Fq '  fzf: "0.75.0"' "$all_repo/packages.yaml" || fail "apply-all omitted external version"
 grep -Fq '  github_cli: "2.99.0"' "$all_repo/packages.yaml" || fail "apply-all omitted GitHub CLI"
 grep -Fq "    sha256_amd64: $new_gh_amd64" "$all_repo/packages.meta.yaml" ||
@@ -152,7 +160,35 @@ grep -Fq "sha256: \"$new_fzf_sha\"" "$all_repo/.chezmoiexternal.yaml" ||
   fail "apply-all omitted external checksum"
 "$all_repo/tests/test-package-metadata.sh" "$all_repo" >/dev/null ||
   fail "apply-all left generated metadata stale"
-pass "apply-all updates every reported candidate"
+pass "apply-all updates non-mutable verified candidates and excludes mutable scripts by default"
+
+DOTFILES_SOURCE_DIR="$all_repo" DOTFILES_UPGRADE_FIXTURE="$fixture" \
+  "$all_repo/scripts/update-packages.sh" --apply ai_tools.codex_cli \
+  --report "$all_repo/codex-report.md" >/dev/null
+grep -Fq "    sha256: $new_codex_sha" "$all_repo/packages.meta.yaml" ||
+  fail "explicit --apply did not update mutable codex_cli checksum"
+grep -Fq "    sha256: $current_antigravity_sha" "$all_repo/packages.meta.yaml" ||
+  fail "explicit --apply for codex_cli modified antigravity_cli"
+
+mutable_repo="$TMP_ROOT/mutable"
+copy_repo "$mutable_repo"
+DOTFILES_SOURCE_DIR="$mutable_repo" DOTFILES_UPGRADE_FIXTURE="$fixture" \
+  "$mutable_repo/scripts/update-packages.sh" --apply-all --include-mutable-scripts \
+  --report "$mutable_repo/upgrade-report.md" >/dev/null
+grep -Fq "    sha256: $new_codex_sha" "$mutable_repo/packages.meta.yaml" ||
+  fail "--include-mutable-scripts omitted codex_cli checksum"
+grep -Fq "    sha256: $new_antigravity_sha" "$mutable_repo/packages.meta.yaml" ||
+  fail "--include-mutable-scripts omitted antigravity_cli checksum"
+"$mutable_repo/tests/test-package-metadata.sh" "$mutable_repo" >/dev/null ||
+  fail "--include-mutable-scripts left generated metadata stale"
+pass "explicit opt-in and --include-mutable-scripts apply reviewed vendor script hashes"
+
+if DOTFILES_SOURCE_DIR="$all_repo" DOTFILES_UPGRADE_FIXTURE="$fixture" \
+  "$all_repo/scripts/update-packages.sh" --apply core.eza@9.9.9 >/dev/null 2>&1; then
+  fail "mismatched fixture @VERSION unexpectedly succeeded"
+fi
+grep -Fq '  eza: "0.7.5"' "$all_repo/packages.yaml" || fail "mismatched @VERSION mutated packages.yaml"
+pass "mismatched fixture @VERSION fails without mutation"
 
 unknown_repo="$TMP_ROOT/unknown"
 copy_repo "$unknown_repo"

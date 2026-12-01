@@ -43,7 +43,8 @@ registry = json.loads((root / "tests/suites.json").read_text())
 entries = [entry for entry in registry["tests"] if entry.get("suite") == "upgrades"]
 assert {entry["path"] for entry in entries} == {
     "tests/test-package-metadata.sh", "tests/test-update-packages.sh",
-    "tests/test-update-integrity-failure.sh", "tests/test-release-policy.py",
+    "tests/test-update-externals.sh", "tests/test-update-integrity-failure.sh",
+    "tests/test-release-policy.py",
 }
 with tempfile.TemporaryDirectory() as directory:
     fixture = Path(directory)
