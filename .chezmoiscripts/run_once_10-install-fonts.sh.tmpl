@@ -41,12 +41,15 @@ elif [[ "$FONT_INSTALLED" == "$FONT_VERSION" ]] && nerd_font_files_present "$FON
 else
   tmpdir="$(mktemp -d)"
   trap 'rm -rf -- "$tmpdir"' EXIT
-  asset="${FONT_NAME}.zip"
+  FONT_ARCH="$(get_arch)"
+  asset="$(DOTFILES_NERD_FONT="$FONT_NAME" package_release_field fonts nerd_font_version "$FONT_VERSION" "$FONT_ARCH" asset)"
+  url="$(DOTFILES_NERD_FONT="$FONT_NAME" package_release_field fonts nerd_font_version "$FONT_VERSION" "$FONT_ARCH" url)"
+  checksum_url="$(DOTFILES_NERD_FONT="$FONT_NAME" package_release_field fonts nerd_font_version "$FONT_VERSION" "$FONT_ARCH" checksum)"
   log_info "Installing $FONT_NAME Nerd Font $FONT_VERSION"
   download_verified \
-    "https://github.com/ryanoasis/nerd-fonts/releases/download/v${FONT_VERSION}/$asset" \
+    "$url" \
     "$tmpdir/$asset" \
-    "https://github.com/ryanoasis/nerd-fonts/releases/download/v${FONT_VERSION}/SHA-256.txt" \
+    "$checksum_url" \
     "$asset"
   mkdir -p "$tmpdir/fonts"
   unzip -qo "$tmpdir/$asset" -d "$tmpdir/fonts"

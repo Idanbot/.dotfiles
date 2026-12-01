@@ -2,8 +2,10 @@
 """Shared parser, release mapping, and public shell metadata contract tests."""
 
 import hashlib
+import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -21,6 +23,7 @@ from dotfiles.metadata import (  # noqa: E402
     load_metadata,
     load_repository,
     load_versions,
+    release_fields,
     release_spec,
     validate_repository,
 )
@@ -229,6 +232,239 @@ first: {inline: latest}
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("expected a nonempty string scalar", result.stderr)
         self.assertNotIn("Traceback", result.stderr)
+
+    def test_release_fields_cli_and_font_templates(self):
+        meta = {
+            "repo": "vendor/tool",
+            "tag_template": "tool-v{version}",
+            "asset_template": "tool-{tag}-{arch}.zip",
+            "arch_amd64": "x64",
+            "arch_arm64": "aarch64",
+            "checksum_template": "https://github.com/{repo}/releases/download/{tag}/{asset}.sha256",
+        }
+        amd64 = release_fields(meta, "v1.2.3", "amd64")
+        self.assertEqual(
+            amd64,
+            {
+                "repo": "vendor/tool",
+                "tag": "tool-v1.2.3",
+                "arch": "x64",
+                "asset": "tool-tool-v1.2.3-x64.zip",
+                "url": "https://github.com/vendor/tool/releases/download/tool-v1.2.3/tool-tool-v1.2.3-x64.zip",
+                "checksum": "https://github.com/vendor/tool/releases/download/tool-v1.2.3/tool-tool-v1.2.3-x64.zip.sha256",
+            },
+        )
+        font_meta = ROOT / "packages.meta.yaml"
+        packages_file = ROOT / "packages.yaml"
+        self.assertEqual(
+            self.cli(
+                "release-field",
+                font_meta,
+                "fonts",
+                "nerd_font_version",
+                "3.5.1",
+                "arm64",
+                "checksum",
+                "--packages",
+                packages_file,
+            ).stdout.strip(),
+            "https://github.com/ryanoasis/nerd-fonts/releases/download/v3.5.1/SHA-256.txt",
+        )
+        self.assertEqual(
+            self.cli(
+                "release-field",
+                font_meta,
+                "fonts",
+                "nerd_font_version",
+                "3.5.1",
+                "amd64",
+                "asset",
+                "--font",
+                "JetBrainsMono",
+            ).stdout.strip(),
+            "JetBrainsMono.zip",
+        )
+        no_checksum = self.cli(
+            "release-field",
+            font_meta,
+            "core",
+            "eza",
+            "0.23.5",
+            "arm64",
+            "checksum",
+            check=False,
+        )
+        self.assertNotEqual(no_checksum.returncode, 0)
+        self.assertNotIn("Traceback", no_checksum.stderr)
+
+    def test_batched_shell_cache_invalidation_and_safety(self):
+        source = self.root / "src"
+        shutil.copytree(ROOT / "scripts", source / "scripts")
+        calls_file = self.root / "metadata_calls"
+        real_meta = ROOT / "scripts/dotfiles/metadata.py"
+        wrapper = source / "scripts/dotfiles/metadata.py"
+        wrapper.write_text(
+            f"#!{sys.executable}\n"
+            "import os, sys\n"
+            "with open(os.environ['META_CALLS'], 'a') as h:\n"
+            "    h.write(' '.join(sys.argv[1:3]) + '\\n')\n"
+            f"os.execv({sys.executable!r}, [{sys.executable!r}, {str(real_meta)!r}, *sys.argv[1:]])\n"
+        )
+        wrapper.chmod(0o755)
+
+        versions = self.write(
+            "packages.yaml",
+            "core:\n"
+            "  tool: \"1.2.3\"\n"
+            "  special: \"1.2#7 'q' $UNSET \\\\s\"\n"
+            "fonts:\n"
+            "  nerd_font: FiraMono\n",
+        )
+        meta = self.write(
+            "packages.meta.yaml",
+            "core:\n"
+            "  tool:\n"
+            "    source: github\n"
+            "    owner: dotfiles-binary\n"
+            "    repo: vendor/tool\n"
+            "    tag_template: \"v{version}\"\n"
+            "    asset_template: \"tool-{version}-{arch}.tar.gz\"\n"
+            "    arch_amd64: x64\n"
+            "    arch_arm64: arm64\n"
+            "    checksum_template: \"https://github.com/{repo}/releases/download/{tag}/{asset}.sha256\"\n"
+            "    binary: realtool\n"
+            "    integrity: upstream-checksum\n"
+            "  special:\n"
+            "    source: npm\n"
+            "    owner: npm\n"
+            "    package: \"@scope/pkg#1\"\n"
+            "    integrity: npm-registry\n"
+            "fonts:\n"
+            "  nerd_font:\n"
+            "    source: github\n"
+            "    owner: dotfiles-assets\n"
+            "    repo: ryanoasis/nerd-fonts\n"
+            "    integrity: upstream-checksum\n",
+        )
+        plan = self.write(
+            "plan.json",
+            json.dumps(
+                {
+                    "schema": 1,
+                    "tools": {
+                        "core.tool": {
+                            "target": "2.0.0",
+                            "decision": {
+                                "schema": 1,
+                                "operation": "preserve",
+                                "target": "2.0.0",
+                                "reason": "preserve external binary",
+                                "evidence": {"path": "/custom/bin/realtool"},
+                            },
+                        }
+                    },
+                }
+            ),
+        )
+        base_env = {
+            **os.environ,
+            "DOTFILES_SOURCE_DIR": str(source),
+            "DOTFILES_PACKAGES_FILE": str(versions),
+            "DOTFILES_PACKAGES_META_FILE": str(meta),
+            "DOTFILES_VERSION_PLAN": str(plan),
+            "DOTFILES_STATE_DIR": str(self.root / "state"),
+            "META_CALLS": str(calls_file),
+        }
+        probe_script = (
+            'source "$DOTFILES_SOURCE_DIR/scripts/lib.sh"\n'
+            'printf "%s\\n" "$(package_version core tool)"\n'
+            'printf "%s\\n" "$(package_version core special)"\n'
+            'printf "%s\\n" "$(package_metadata core special package)"\n'
+            'printf "%s\\n" "$(package_release_field core tool 2.0.0 arm64 asset)"\n'
+            'printf "%s\\n" "$(package_release_field core tool 2.0.0 amd64 url)"\n'
+            'printf "%s\\n" "$(package_release_field core tool 2.0.0 arm64 checksum)"\n'
+            'printf "%s\\n" "$(version_plan_value core.tool target)"\n'
+            'printf "%s\\n" "$(tool_id_for_binary realtool)"\n'
+            'printf "%s\\n" "$(version_plan_decision core.tool 2.0.0 /custom/bin/realtool)"\n'
+            'printf "%s\\n" "$(version_plan_decision core.tool 2.0.0 /changed)"\n'
+        )
+        res = subprocess.run(["bash", "-euo", "pipefail", "-c", probe_script], env=base_env, capture_output=True, text=True)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        lines = res.stdout.splitlines()
+        self.assertEqual(len(calls_file.read_text().splitlines()), 1)
+        self.assertEqual(lines[0], "2.0.0")
+        self.assertEqual(lines[1], "1.2#7 'q' $UNSET \\s")
+        self.assertEqual(lines[2], "@scope/pkg#1")
+        self.assertEqual(lines[3], "tool-2.0.0-arm64.tar.gz")
+        self.assertEqual(lines[4], "https://github.com/vendor/tool/releases/download/v2.0.0/tool-2.0.0-x64.tar.gz")
+        self.assertEqual(lines[5], "https://github.com/vendor/tool/releases/download/v2.0.0/tool-2.0.0-arm64.tar.gz.sha256")
+        self.assertEqual(lines[6], "2.0.0")
+        self.assertEqual(lines[7], "core.tool")
+        self.assertEqual(lines[8], "preserve\tpreserve external binary")
+        self.assertEqual(lines[9], "preserve-stale")
+
+        cache_file = self.root / "run.cache"
+        write_res = subprocess.run(
+            ["bash", "-euo", "pipefail", "-c", 'source "$DOTFILES_SOURCE_DIR/scripts/lib.sh"; packages_write_cache "$1"', "_", str(cache_file)],
+            env=base_env,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(write_res.returncode, 0, write_res.stderr)
+        self.assertEqual(cache_file.stat().st_mode & 0o777, 0o600)
+        calls_before = len(calls_file.read_text().splitlines())
+        warm_res = subprocess.run(
+            ["bash", "-euo", "pipefail", "-c", probe_script],
+            env={**base_env, "DOTFILES_METADATA_CACHE": str(cache_file)},
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(warm_res.returncode, 0, warm_res.stderr)
+        self.assertEqual(warm_res.stdout, res.stdout)
+        self.assertEqual(len(calls_file.read_text().splitlines()), calls_before)
+
+        # Updating manifests or plan invalidates both in-memory and shared caches.
+        self.write(
+            "packages.yaml",
+            "core:\n  tool: \"3.0.0\"\n  special: \"updated\"\nfonts:\n  nerd_font: FiraMono\n",
+        )
+        updated_res = subprocess.run(
+            [
+                "bash",
+                "-euo",
+                "pipefail",
+                "-c",
+                'source "$DOTFILES_SOURCE_DIR/scripts/lib.sh"; DOTFILES_VERSION_PLAN="" package_version core tool',
+            ],
+            env={**base_env, "DOTFILES_METADATA_CACHE": str(cache_file)},
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(updated_res.stdout.strip(), "3.0.0")
+
+        # Symlinked or world-readable shared cache files are ignored rather than trusted.
+        poison = self.root / "poison.cache"
+        poison.write_text(cache_file.read_text().replace("\x1f2.0.0", "\x1f9.9.9"))
+        poison.chmod(0o644)
+        symlink_cache = self.root / "link.cache"
+        private_poison = self.root / "private-poison.cache"
+        private_poison.write_text(poison.read_text())
+        private_poison.chmod(0o600)
+        symlink_cache.symlink_to(private_poison)
+        for bad_cache in (poison, symlink_cache):
+            safe_res = subprocess.run(
+                [
+                    "bash",
+                    "-euo",
+                    "pipefail",
+                    "-c",
+                    'source "$DOTFILES_SOURCE_DIR/scripts/lib.sh"; DOTFILES_VERSION_PLAN="" package_version core special',
+                ],
+                env={**base_env, "DOTFILES_METADATA_CACHE": str(bad_cache)},
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(safe_res.stdout.strip(), "updated")
 
     def test_section_hash_preserves_legacy_section_text_digest(self):
         section = "core:\n  tool: '1'\n\n"

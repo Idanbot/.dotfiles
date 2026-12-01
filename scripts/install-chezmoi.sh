@@ -13,22 +13,15 @@ if command -v chezmoi >/dev/null 2>&1 && version_ge "$(chezmoi --version)" "$VER
   exit 0
 fi
 
-case "$(get_arch)" in
-  amd64) ARCH=amd64 ;;
-  arm64) ARCH=arm64 ;;
-  *)
-    log_error "Unsupported chezmoi architecture: $(get_arch)"
-    exit 1
-    ;;
-esac
-
+ARCH="$(get_arch)"
 tmpdir="$(mktemp -d)"
 trap 'rm -rf "$tmpdir"' EXIT
-asset="chezmoi_${VERSION}_linux_${ARCH}.tar.gz"
-base="https://github.com/twpayne/chezmoi/releases/download/v${VERSION}"
+repo="$(package_release_field bootstrap chezmoi "$VERSION" "$ARCH" repo)"
+asset="$(package_release_field bootstrap chezmoi "$VERSION" "$ARCH" asset)"
+url="$(package_release_field bootstrap chezmoi "$VERSION" "$ARCH" url)"
+checksum_url="$(package_release_field bootstrap chezmoi "$VERSION" "$ARCH" checksum)"
 log_info "Installing chezmoi $VERSION"
-download_verified "$base/$asset" "$tmpdir/$asset" \
-  "$base/chezmoi_${VERSION}_checksums.txt" "$asset"
+download_verified "$url" "$tmpdir/$asset" "$checksum_url" "$asset"
 tar -xzf "$tmpdir/$asset" -C "$tmpdir" chezmoi
-install_managed_binary "$tmpdir/chezmoi" chezmoi "$VERSION" github:twpayne/chezmoi
+install_managed_binary "$tmpdir/chezmoi" chezmoi "$VERSION" "github:$repo"
 log_success "chezmoi $VERSION installed"

@@ -55,12 +55,17 @@ apt_install \
   hyperfine \
   duf
 
+ARCH="$(get_arch)"
 GH_VERSION="$(package_version core github_cli 2.98.0)"
-GH_SHA="$(package_metadata core github_cli "sha256_$(get_arch)")"
+GH_REPO="$(package_release_field core github_cli "$GH_VERSION" "$ARCH" repo)"
+GH_TAG="$(package_release_field core github_cli "$GH_VERSION" "$ARCH" tag)"
+GH_ARCH="$(package_release_field core github_cli "$GH_VERSION" "$ARCH" arch)"
+GH_ASSET="$(package_release_field core github_cli "$GH_VERSION" "$ARCH" asset)"
+GH_SHA="$(package_metadata core github_cli "sha256_$ARCH")"
 install_github_archive \
-  gh cli/cli "v${GH_VERSION#v}" \
-  "gh_{version}_linux_{arch}.tar.gz" \
-  "gh_{version}_linux_{arch}/bin/gh" \
+  gh "$GH_REPO" "$GH_TAG" \
+  "$GH_ASSET" \
+  "gh_${GH_VERSION#v}_linux_${GH_ARCH}/bin/gh" \
   "sha256:$GH_SHA" \
   'gh --version'
 

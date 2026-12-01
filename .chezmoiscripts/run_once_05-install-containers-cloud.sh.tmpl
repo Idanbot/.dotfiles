@@ -13,15 +13,11 @@ case "$ARCH" in
     RELEASE_ARCH=amd64
     HASHI_ARCH=amd64
     AWS_ARCH=x86_64
-    S5CMD_ARCH=64bit
-    KUBECTX_ARCH=x86_64
     ;;
   arm64)
     RELEASE_ARCH=arm64
     HASHI_ARCH=arm64
     AWS_ARCH=aarch64
-    S5CMD_ARCH=arm64
-    KUBECTX_ARCH=arm64
     ;;
   *)
     log_error "Unsupported cloud-tool architecture: $ARCH"
@@ -131,10 +127,14 @@ fi
 apt_install ansible kcat pgloader
 
 K9S_VERSION="$(package_version cloud k9s 0.51.0)"
+K9S_REPO="$(package_release_field cloud k9s "$K9S_VERSION" "$ARCH" repo)"
+K9S_TAG="$(package_release_field cloud k9s "$K9S_VERSION" "$ARCH" tag)"
+K9S_ASSET="$(package_release_field cloud k9s "$K9S_VERSION" "$ARCH" asset)"
+K9S_CHECKSUM="$(package_release_field cloud k9s "$K9S_VERSION" "$ARCH" checksum)"
 install_github_archive \
-  k9s derailed/k9s "v${K9S_VERSION#v}" \
-  "k9s_Linux_${RELEASE_ARCH}.tar.gz" k9s \
-  "https://github.com/derailed/k9s/releases/download/{tag}/checksums.sha256" \
+  k9s "$K9S_REPO" "$K9S_TAG" \
+  "$K9S_ASSET" k9s \
+  "$K9S_CHECKSUM" \
   'k9s version --short'
 
 AWS_VERSION="$(package_version cloud aws_cli 2.36.7)"
@@ -188,66 +188,93 @@ if runtime_is_current cloudflared "$CLOUDFLARED_VERSION" "$(observe_version clou
   :
 else
   tmpdir="$(mktemp -d)"
-  asset="cloudflared-linux-${ARCH}.deb"
+  CLOUDFLARED_REPO="$(package_release_field cloud cloudflared "$CLOUDFLARED_VERSION" "$ARCH" repo)"
+  asset="$(package_release_field cloud cloudflared "$CLOUDFLARED_VERSION" "$ARCH" asset)"
+  url="$(package_release_field cloud cloudflared "$CLOUDFLARED_VERSION" "$ARCH" url)"
   CLOUDFLARED_SHA="$(package_metadata cloud cloudflared "sha256_$ARCH")"
   log_info "Installing cloudflared $CLOUDFLARED_VERSION"
-  download_verified \
-    "https://github.com/cloudflare/cloudflared/releases/download/${CLOUDFLARED_VERSION}/$asset" \
-    "$tmpdir/$asset" "sha256:$CLOUDFLARED_SHA" "$asset"
+  download_verified "$url" "$tmpdir/$asset" "sha256:$CLOUDFLARED_SHA" "$asset"
   sudo dpkg -i "$tmpdir/$asset"
   rm -rf "$tmpdir"
-  record_install cloudflared "$CLOUDFLARED_VERSION" github:cloudflare/cloudflared /usr/bin/cloudflared
+  record_install cloudflared "$CLOUDFLARED_VERSION" "github:$CLOUDFLARED_REPO" /usr/bin/cloudflared
   ((_INSTALLED++)) || true
   log_success "cloudflared $CLOUDFLARED_VERSION installed"
 fi
 
 STERN_VERSION="$(package_version cloud stern 1.34.0)"
+STERN_REPO="$(package_release_field cloud stern "$STERN_VERSION" "$ARCH" repo)"
+STERN_TAG="$(package_release_field cloud stern "$STERN_VERSION" "$ARCH" tag)"
+STERN_ASSET="$(package_release_field cloud stern "$STERN_VERSION" "$ARCH" asset)"
+STERN_CHECKSUM="$(package_release_field cloud stern "$STERN_VERSION" "$ARCH" checksum)"
 install_github_archive \
-  stern stern/stern "v${STERN_VERSION#v}" \
-  "stern_${STERN_VERSION}_linux_${ARCH}.tar.gz" stern \
-  "https://github.com/stern/stern/releases/download/{tag}/checksums.txt" \
+  stern "$STERN_REPO" "$STERN_TAG" \
+  "$STERN_ASSET" stern \
+  "$STERN_CHECKSUM" \
   'stern --version'
 
 S5CMD_VERSION="$(package_version cloud s5cmd 2.3.0)"
+S5CMD_REPO="$(package_release_field cloud s5cmd "$S5CMD_VERSION" "$ARCH" repo)"
+S5CMD_TAG="$(package_release_field cloud s5cmd "$S5CMD_VERSION" "$ARCH" tag)"
+S5CMD_ASSET="$(package_release_field cloud s5cmd "$S5CMD_VERSION" "$ARCH" asset)"
+S5CMD_CHECKSUM="$(package_release_field cloud s5cmd "$S5CMD_VERSION" "$ARCH" checksum)"
 install_github_archive \
-  s5cmd peak/s5cmd "v${S5CMD_VERSION#v}" \
-  "s5cmd_{version}_Linux-${S5CMD_ARCH}.tar.gz" s5cmd \
-  "https://github.com/peak/s5cmd/releases/download/{tag}/s5cmd_checksums.txt" \
+  s5cmd "$S5CMD_REPO" "$S5CMD_TAG" \
+  "$S5CMD_ASSET" s5cmd \
+  "$S5CMD_CHECKSUM" \
   's5cmd version'
 
 HELMFILE_VERSION="$(package_version cloud helmfile 1.7.1)"
+HELMFILE_REPO="$(package_release_field cloud helmfile "$HELMFILE_VERSION" "$ARCH" repo)"
+HELMFILE_TAG="$(package_release_field cloud helmfile "$HELMFILE_VERSION" "$ARCH" tag)"
+HELMFILE_ASSET="$(package_release_field cloud helmfile "$HELMFILE_VERSION" "$ARCH" asset)"
+HELMFILE_CHECKSUM="$(package_release_field cloud helmfile "$HELMFILE_VERSION" "$ARCH" checksum)"
 install_github_archive \
-  helmfile helmfile/helmfile "v${HELMFILE_VERSION#v}" \
-  "helmfile_{version}_linux_${RELEASE_ARCH}.tar.gz" helmfile \
-  "https://github.com/helmfile/helmfile/releases/download/{tag}/helmfile_{version}_checksums.txt" \
+  helmfile "$HELMFILE_REPO" "$HELMFILE_TAG" \
+  "$HELMFILE_ASSET" helmfile \
+  "$HELMFILE_CHECKSUM" \
   'helmfile --version'
 
 KUBECTX_VERSION="$(package_version cloud kubectx 0.11.0)"
+KUBECTX_REPO="$(package_release_field cloud kubectx "$KUBECTX_VERSION" "$ARCH" repo)"
+KUBECTX_TAG="$(package_release_field cloud kubectx "$KUBECTX_VERSION" "$ARCH" tag)"
+KUBECTX_ASSET="$(package_release_field cloud kubectx "$KUBECTX_VERSION" "$ARCH" asset)"
+KUBECTX_CHECKSUM="$(package_release_field cloud kubectx "$KUBECTX_VERSION" "$ARCH" checksum)"
 install_github_archive \
-  kubectx ahmetb/kubectx "v${KUBECTX_VERSION#v}" \
-  "kubectx_v{version}_linux_${KUBECTX_ARCH}.tar.gz" kubectx \
-  "https://github.com/ahmetb/kubectx/releases/download/{tag}/checksums.txt" \
+  kubectx "$KUBECTX_REPO" "$KUBECTX_TAG" \
+  "$KUBECTX_ASSET" kubectx \
+  "$KUBECTX_CHECKSUM" \
   'kubectx --version'
 
 KUBENS_VERSION="$(package_version cloud kubens 0.11.0)"
+KUBENS_REPO="$(package_release_field cloud kubens "$KUBENS_VERSION" "$ARCH" repo)"
+KUBENS_TAG="$(package_release_field cloud kubens "$KUBENS_VERSION" "$ARCH" tag)"
+KUBENS_ASSET="$(package_release_field cloud kubens "$KUBENS_VERSION" "$ARCH" asset)"
+KUBENS_CHECKSUM="$(package_release_field cloud kubens "$KUBENS_VERSION" "$ARCH" checksum)"
 install_github_archive \
-  kubens ahmetb/kubectx "v${KUBENS_VERSION#v}" \
-  "kubens_v{version}_linux_${KUBECTX_ARCH}.tar.gz" kubens \
-  "https://github.com/ahmetb/kubectx/releases/download/{tag}/checksums.txt" \
+  kubens "$KUBENS_REPO" "$KUBENS_TAG" \
+  "$KUBENS_ASSET" kubens \
+  "$KUBENS_CHECKSUM" \
   'kubens --version'
 
 KUBECOLOR_VERSION="$(package_version cloud kubecolor 0.6.0)"
+KUBECOLOR_REPO="$(package_release_field cloud kubecolor "$KUBECOLOR_VERSION" "$ARCH" repo)"
+KUBECOLOR_TAG="$(package_release_field cloud kubecolor "$KUBECOLOR_VERSION" "$ARCH" tag)"
+KUBECOLOR_ASSET="$(package_release_field cloud kubecolor "$KUBECOLOR_VERSION" "$ARCH" asset)"
+KUBECOLOR_CHECKSUM="$(package_release_field cloud kubecolor "$KUBECOLOR_VERSION" "$ARCH" checksum)"
 install_github_archive \
-  kubecolor kubecolor/kubecolor "v${KUBECOLOR_VERSION#v}" \
-  "kubecolor_{version}_linux_${RELEASE_ARCH}.tar.gz" kubecolor \
-  "https://github.com/kubecolor/kubecolor/releases/download/{tag}/checksums.txt" \
+  kubecolor "$KUBECOLOR_REPO" "$KUBECOLOR_TAG" \
+  "$KUBECOLOR_ASSET" kubecolor \
+  "$KUBECOLOR_CHECKSUM" \
   'kubecolor --kubecolor-version'
 
 RADAR_VERSION="$(package_version cloud radar 1.12.2)"
 RADAR_SHA="$(package_metadata cloud radar "sha256_$(get_arch)")"
+RADAR_REPO="$(package_release_field cloud radar "$RADAR_VERSION" "$ARCH" repo)"
+RADAR_TAG="$(package_release_field cloud radar "$RADAR_VERSION" "$ARCH" tag)"
+RADAR_ASSET="$(package_release_field cloud radar "$RADAR_VERSION" "$ARCH" asset)"
 install_github_archive \
-  kubectl-radar skyhook-io/radar "v${RADAR_VERSION#v}" \
-  "radar_v{version}_linux_${RELEASE_ARCH}.tar.gz" kubectl-radar \
+  kubectl-radar "$RADAR_REPO" "$RADAR_TAG" \
+  "$RADAR_ASSET" kubectl-radar \
   "sha256:$RADAR_SHA" 'kubectl-radar --version'
 
 # Radar's release binary is the kubectl plugin. Add the documented shorthand
@@ -271,9 +298,12 @@ fi
 
 USQL_SHA="$(package_metadata database usql "sha256_$ARCH")"
 USQL_VERSION="$(package_version database usql 0.21.4)"
+USQL_REPO="$(package_release_field database usql "$USQL_VERSION" "$ARCH" repo)"
+USQL_TAG="$(package_release_field database usql "$USQL_VERSION" "$ARCH" tag)"
+USQL_ASSET="$(package_release_field database usql "$USQL_VERSION" "$ARCH" asset)"
 install_github_archive \
-  usql xo/usql "v${USQL_VERSION#v}" \
-  "usql-${USQL_VERSION}-linux-${ARCH}.tar.bz2" usql \
+  usql "$USQL_REPO" "$USQL_TAG" \
+  "$USQL_ASSET" usql \
   "sha256:$USQL_SHA" \
   'usql --version'
 

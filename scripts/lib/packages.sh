@@ -200,10 +200,266 @@ install_if_missing() {
   fi
 }
 
+declare -Ag _PKG_VERSIONS=()
+declare -Ag _PKG_META=()
+declare -Ag _PKG_BIN_TO_ID=()
+declare -Ag _PLAN_FIELDS=()
+declare -Ag _PLAN_HAS_DECISION=()
+declare -Ag _PLAN_DEC_SCHEMA=()
+declare -Ag _PLAN_DEC_OP=()
+declare -Ag _PLAN_DEC_TARGET=()
+declare -Ag _PLAN_DEC_PATH_KIND=()
+declare -Ag _PLAN_DEC_PATH=()
+declare -Ag _PLAN_DEC_REASON=()
+_PKG_CACHE_KEY=""
+_PKG_LAST_KEY=""
+_PLAN_SCHEMA=""
+_PLAN_INVALID="0"
+
+_packages_reset_cache() {
+  _PKG_CACHE_KEY=""
+  _PKG_VERSIONS=()
+  _PKG_META=()
+  _PKG_BIN_TO_ID=()
+  _PLAN_SCHEMA=""
+  _PLAN_INVALID="0"
+  _PLAN_FIELDS=()
+  _PLAN_HAS_DECISION=()
+  _PLAN_DEC_SCHEMA=()
+  _PLAN_DEC_OP=()
+  _PLAN_DEC_TARGET=()
+  _PLAN_DEC_PATH_KIND=()
+  _PLAN_DEC_PATH=()
+  _PLAN_DEC_REASON=()
+}
+
+_packages_cache_file_safe() {
+  local path="$1" parent mode
+  [[ -n "$path" && "$path" == /* && ! -L "$path" && -f "$path" && -O "$path" && -r "$path" ]] || return 1
+  parent="$(dirname -- "$path")" || return 1
+  [[ "$(realpath -m -- "$parent" 2>/dev/null || true)" == "$parent" ]] || return 1
+  mode="$(stat -c '%a' -- "$path" 2>/dev/null)" || return 1
+  (((8#$mode & 8#077) == 0))
+}
+
+_packages_cache_key() {
+  local manifest="${DOTFILES_PACKAGES_FILE:-$DOTFILES_SOURCE_DIR/packages.yaml}"
+  local metadata="${DOTFILES_PACKAGES_META_FILE:-$DOTFILES_SOURCE_DIR/packages.meta.yaml}"
+  local plan="${DOTFILES_VERSION_PLAN:-}"
+  local sig_m="missing" sig_d="missing" sig_p="unset"
+  if [[ -e "$manifest" ]]; then
+    sig_m="$(stat -Lc '%d:%i:%s:%y:%z' -- "$manifest" 2>/dev/null || printf 'stat-err')"
+  elif [[ -L "$manifest" ]]; then
+    sig_m="broken-symlink"
+  fi
+  if [[ -e "$metadata" ]]; then
+    sig_d="$(stat -Lc '%d:%i:%s:%y:%z' -- "$metadata" 2>/dev/null || printf 'stat-err')"
+  elif [[ -L "$metadata" ]]; then
+    sig_d="broken-symlink"
+  fi
+  if [[ -n "$plan" ]]; then
+    if [[ -e "$plan" ]]; then
+      sig_p="$(stat -Lc '%d:%i:%s:%y:%z' -- "$plan" 2>/dev/null || printf 'stat-err')"
+    elif [[ -L "$plan" ]]; then
+      sig_p="broken-symlink"
+    else
+      sig_p="missing"
+    fi
+  fi
+  _PKG_LAST_KEY="${manifest}=${sig_m}|${metadata}=${sig_d}|${plan}=${sig_p}"
+}
+
+_packages_parse_cache() {
+  local tag f1 f2 f3 f4 f5
+  _packages_reset_cache
+  while IFS=$'\x1f' read -r tag f1 f2 f3 f4 f5; do
+    [[ -n "$tag" ]] || continue
+    case "$tag" in
+      K) _PKG_CACHE_KEY="$f1" ;;
+      V) _PKG_VERSIONS["$f1"]="$f2" ;;
+      M) _PKG_META["$f1"]="$f2" ;;
+      B) _PKG_BIN_TO_ID["$f1"]="$f2" ;;
+      PI) _PLAN_INVALID="$f1" ;;
+      PS) _PLAN_SCHEMA="$f1" ;;
+      PF) _PLAN_FIELDS["$f1"]="$f2" ;;
+      PD)
+        _PLAN_HAS_DECISION["$f1"]=1
+        _PLAN_DEC_SCHEMA["$f1"]="$f2"
+        _PLAN_DEC_OP["$f1"]="$f3"
+        _PLAN_DEC_TARGET["$f1"]="$f4"
+        _PLAN_DEC_PATH_KIND["$f1"]="$f5"
+        ;;
+      PDP) _PLAN_DEC_PATH["$f1"]="$f2" ;;
+      PDR) _PLAN_DEC_REASON["$f1"]="$f2" ;;
+    esac
+  done
+}
+
+_packages_ensure_cache() {
+  local manifest="${DOTFILES_PACKAGES_FILE:-$DOTFILES_SOURCE_DIR/packages.yaml}"
+  local metadata="${DOTFILES_PACKAGES_META_FILE:-$DOTFILES_SOURCE_DIR/packages.meta.yaml}"
+  local plan="${DOTFILES_VERSION_PLAN:-}"
+  local key raw
+  local -a args=()
+  _packages_cache_key
+  key="$_PKG_LAST_KEY"
+  [[ "$_PKG_CACHE_KEY" == "$key" ]] && return 0
+
+  if [[ -n "${DOTFILES_METADATA_CACHE:-}" ]] && _packages_cache_file_safe "$DOTFILES_METADATA_CACHE"; then
+    _packages_parse_cache <"$DOTFILES_METADATA_CACHE"
+    [[ "$_PKG_CACHE_KEY" == "$key" ]] && return 0
+  fi
+
+  if [[ ! -f "$manifest" && ! -f "$metadata" && -z "$plan" ]]; then
+    _packages_reset_cache
+    _PKG_CACHE_KEY="$key"
+    return 0
+  fi
+
+  args=(shell-cache --cache-key "$key")
+  [[ ! -f "$manifest" ]] || args+=(--packages "$manifest")
+  [[ ! -f "$metadata" ]] || args+=(--metadata "$metadata")
+  [[ -z "$plan" ]] || args+=(--plan "$plan")
+  raw="$(/usr/bin/python3 "$DOTFILES_SOURCE_DIR/scripts/dotfiles/metadata.py" "${args[@]}")" || {
+    _packages_reset_cache
+    return 1
+  }
+  _packages_parse_cache <<<"$raw"
+}
+
+packages_write_cache() {
+  local destination="$1" parent tmp key raw
+  local manifest="${DOTFILES_PACKAGES_FILE:-$DOTFILES_SOURCE_DIR/packages.yaml}"
+  local metadata="${DOTFILES_PACKAGES_META_FILE:-$DOTFILES_SOURCE_DIR/packages.meta.yaml}"
+  local plan="${DOTFILES_VERSION_PLAN:-}"
+  local -a args=()
+  [[ -n "$destination" && "$destination" == /* && ! -L "$destination" ]] || return 1
+  parent="$(dirname -- "$destination")" || return 1
+  mkdir -p -- "$parent" || return 1
+  [[ "$(realpath -m -- "$parent" 2>/dev/null || true)" == "$parent" ]] || return 1
+
+  _packages_cache_key
+  key="$_PKG_LAST_KEY"
+  if _packages_cache_file_safe "$destination"; then
+    _packages_parse_cache <"$destination"
+    [[ "$_PKG_CACHE_KEY" != "$key" ]] || return 0
+  fi
+
+  args=(shell-cache --cache-key "$key")
+  [[ ! -f "$manifest" ]] || args+=(--packages "$manifest")
+  [[ ! -f "$metadata" ]] || args+=(--metadata "$metadata")
+  [[ -z "$plan" ]] || args+=(--plan "$plan")
+  raw="$(/usr/bin/python3 "$DOTFILES_SOURCE_DIR/scripts/dotfiles/metadata.py" "${args[@]}")" || return 1
+  tmp="$(mktemp "${destination}.XXXXXX")" || return 1
+  if ! printf '%s\n' "$raw" >"$tmp" || ! chmod 600 "$tmp" || ! mv -Tf -- "$tmp" "$destination"; then
+    rm -f -- "$tmp"
+    return 1
+  fi
+  _packages_parse_cache <<<"$raw"
+}
+
 version_plan_value() {
+  local key="$1.$2"
   [[ -n "${DOTFILES_VERSION_PLAN:-}" ]] || return 0
-  /usr/bin/python3 "$DOTFILES_SOURCE_DIR/scripts/install-policy.py" get \
-    --plan "$DOTFILES_VERSION_PLAN" --tool "$1" --field "$2"
+  _packages_ensure_cache 2>/dev/null || return 0
+  printf '%s\n' "${_PLAN_FIELDS["$key"]:-}"
+}
+
+version_plan_decision() {
+  local tool="$1" target="$2" active_path="${3:-}"
+  if [[ -z "${DOTFILES_VERSION_PLAN:-}" ]]; then
+    printf 'live-check\n'
+    return 0
+  fi
+  if ! _packages_ensure_cache 2>/dev/null; then
+    printf 'preserve-stale\n'
+    return 0
+  fi
+  if [[ "${_PLAN_INVALID:-0}" == 1 ]]; then
+    printf 'preserve-stale\n'
+    return 0
+  fi
+  if [[ -z "${_PLAN_HAS_DECISION[$tool]:-}" ]]; then
+    printf 'live-check\n'
+    return 0
+  fi
+  local p_schema="${_PLAN_SCHEMA:-}" d_schema="${_PLAN_DEC_SCHEMA[$tool]:-}"
+  local op="${_PLAN_DEC_OP[$tool]:-}" dec_target="${_PLAN_DEC_TARGET[$tool]:-}"
+  local path_kind="${_PLAN_DEC_PATH_KIND[$tool]:-}" dec_path="${_PLAN_DEC_PATH[$tool]:-}"
+  local reason="${_PLAN_DEC_REASON[$tool]:-preservation requested by run plan}"
+  if [[ "$p_schema" != 1 || "$d_schema" != 1 ]]; then
+    printf 'preserve-stale\n'
+    return 0
+  fi
+  case "$op" in
+    preserve | noop | install | update) ;;
+    *)
+      printf 'preserve-stale\n'
+      return 0
+      ;;
+  esac
+  if [[ "$dec_target" != "$target" ]]; then
+    printf 'preserve-stale\n'
+    return 0
+  fi
+  case "$path_kind" in
+    null)
+      [[ -z "$active_path" ]] || {
+        printf 'preserve-stale\n'
+        return 0
+      }
+      ;;
+    str)
+      [[ "$dec_path" == "$active_path" ]] || {
+        printf 'preserve-stale\n'
+        return 0
+      }
+      ;;
+    *)
+      printf 'preserve-stale\n'
+      return 0
+      ;;
+  esac
+  printf '%s\t%s\n' "$op" "$reason"
+}
+
+tool_id_for_binary() {
+  local binary="$1"
+  _packages_ensure_cache 2>/dev/null || return 0
+  printf '%s\n' "${_PKG_BIN_TO_ID[$binary]:-}"
+}
+
+decision_blocks_mutation() {
+  local binary="$1" id="$2" target="$3" active_path
+  [[ -n "${DOTFILES_VERSION_PLAN:-}" && -n "$id" ]] || return 1
+  if (($# >= 4)); then
+    active_path="$4"
+  else
+    active_path="$(command -v "$binary" 2>/dev/null || true)"
+  fi
+  local decision reason
+  decision="$(version_plan_decision "$id" "$target" "$active_path")" || decision=preserve-stale
+  IFS=$'\t' read -r decision reason <<<"$decision"
+  case "$decision" in
+    noop)
+      log_skip "$binary: run-plan no-op; keeping the active installation"
+      return 0
+      ;;
+    preserve | preserve-stale)
+      [[ "$decision" != preserve-stale ]] || reason='run-plan inputs changed; start a new run to review them'
+      log_warn "Preserving $binary: $reason"
+      ((_PRESERVED++)) || true
+      return 0
+      ;;
+    install | update | live-check)
+      return 1
+      ;;
+    *)
+      log_warn "Preserving $binary: run-plan decision invalid; start a new run to review them"
+      ((_PRESERVED++)) || true
+      return 0
+      ;;
+  esac
 }
 
 install_policy_apt() {
@@ -218,6 +474,7 @@ install_policy_apt() {
     fi
     return
   fi
+  decision_blocks_mutation "$binary" "$id" "$target" && return 0
   if command_exists "$binary"; then
     if version_ge "$current" "$target"; then
       log_skip "$binary $(extract_version "$current") is at or above run target $target"
@@ -249,8 +506,7 @@ install_policy_apt() {
 }
 
 package_version() {
-  local section="$1" key="$2" default="${3:-}" manifest
-  local resolved
+  local section="$1" key="$2" default="${3:-}" manifest resolved
   if [[ -n "${DOTFILES_VERSION_PLAN:-}" ]]; then
     resolved="$(version_plan_value "$section.$key" target)"
     if [[ -n "$resolved" ]]; then
@@ -263,14 +519,18 @@ package_version() {
     printf '%s\n' "$default"
     return 0
   }
-
-  /usr/bin/python3 "$DOTFILES_SOURCE_DIR/scripts/dotfiles/metadata.py" \
-    version "$manifest" "$section" "$key" "$default"
+  _packages_ensure_cache || return 1
+  local cache_key="$section.$key"
+  resolved="${_PKG_VERSIONS["$cache_key"]:-}"
+  if [[ -n "$resolved" ]]; then
+    printf '%s\n' "$resolved"
+  else
+    printf '%s\n' "$default"
+  fi
 }
 
 package_metadata() {
-  local section="$1" key="$2" field="$3" default="${4:-}" metadata
-  local resolved
+  local section="$1" key="$2" field="$3" default="${4:-}" metadata resolved cache_key
   if [[ -n "${DOTFILES_VERSION_PLAN:-}" && "$field" == sha256_* ]]; then
     resolved="$(version_plan_value "$section.$key" integrity)"
     if [[ "$resolved" == sha256:* ]]; then
@@ -283,9 +543,14 @@ package_metadata() {
     printf '%s\n' "$default"
     return 0
   }
-
-  /usr/bin/python3 "$DOTFILES_SOURCE_DIR/scripts/dotfiles/metadata.py" \
-    field "$metadata" "$section" "$key" "$field" "$default"
+  _packages_ensure_cache || return 1
+  cache_key="$section.$key.$field"
+  resolved="${_PKG_META["$cache_key"]:-}"
+  if [[ -n "$resolved" ]]; then
+    printf '%s\n' "$resolved"
+  else
+    printf '%s\n' "$default"
+  fi
 }
 
 section_manifest_hash() {
@@ -294,6 +559,94 @@ section_manifest_hash() {
 }
 
 package_release_field() {
-  /usr/bin/python3 "$DOTFILES_SOURCE_DIR/scripts/dotfiles/metadata.py" release-field \
-    "${DOTFILES_PACKAGES_META_FILE:-$DOTFILES_SOURCE_DIR/packages.meta.yaml}" "$@"
+  if (($# != 5)); then
+    printf 'usage: package_release_field SECTION TOOL VERSION ARCH FIELD\n' >&2
+    return 1
+  fi
+  local section="$1" tool="$2" version="${3#v}" arch="$4" field="$5"
+  case "$arch" in
+    amd64 | arm64) ;;
+    *)
+      printf 'Unsupported release architecture: %s\n' "$arch" >&2
+      return 1
+      ;;
+  esac
+  case "$field" in
+    repo | tag | arch | asset | url | checksum) ;;
+    *)
+      printf 'Unsupported release field: %s\n' "$field" >&2
+      return 1
+      ;;
+  esac
+  _packages_ensure_cache || return 1
+  local prefix="${section}.${tool}" meta_key
+  meta_key="${prefix}.repo"
+  local repo="${_PKG_META["$meta_key"]:-}"
+  if [[ -z "$repo" ]]; then
+    printf "Invalid release metadata: 'repo'\n" >&2
+    return 1
+  fi
+  meta_key="${prefix}.arch_${arch}"
+  local release_arch="${_PKG_META["$meta_key"]:-$arch}"
+  meta_key="${prefix}.tag_template"
+  local tag_template="${_PKG_META["$meta_key"]:-}"
+  [[ -n "$tag_template" ]] || tag_template='v{version}'
+  local arch_asset_key="${prefix}.asset_template_${arch}"
+  local generic_asset_key="${prefix}.asset_template"
+  local asset_template="${_PKG_META["$arch_asset_key"]:-${_PKG_META["$generic_asset_key"]:-}}"
+  if [[ -z "$asset_template" ]]; then
+    printf 'Missing release asset template\n' >&2
+    return 1
+  fi
+  local font_key='fonts.nerd_font'
+  local font="${DOTFILES_NERD_FONT:-${_PKG_VERSIONS["$font_key"]:-FiraMono}}"
+  local tag="$tag_template"
+  tag="${tag//\{version\}/$version}"
+  tag="${tag//\{arch\}/$release_arch}"
+  tag="${tag//\{release_arch\}/$release_arch}"
+  tag="${tag//\{repo\}/$repo}"
+  tag="${tag//\{font\}/$font}"
+  if [[ "$tag" == *'{'* || "$tag" == *'}'* ]]; then
+    printf 'Invalid release metadata: unexpanded tag placeholder\n' >&2
+    return 1
+  fi
+  local asset="$asset_template"
+  asset="${asset//\{version\}/$version}"
+  asset="${asset//\{arch\}/$release_arch}"
+  asset="${asset//\{release_arch\}/$release_arch}"
+  asset="${asset//\{repo\}/$repo}"
+  asset="${asset//\{tag\}/$tag}"
+  asset="${asset//\{font\}/$font}"
+  if [[ "$asset" == *'{'* || "$asset" == *'}'* ]]; then
+    printf 'Invalid release metadata: unexpanded asset placeholder\n' >&2
+    return 1
+  fi
+  local checksum=""
+  if [[ "$field" == checksum ]]; then
+    meta_key="${prefix}.checksum_template"
+    checksum="${_PKG_META["$meta_key"]:-}"
+    if [[ -z "$checksum" ]]; then
+      printf 'Missing release checksum template\n' >&2
+      return 1
+    fi
+    checksum="${checksum//\{version\}/$version}"
+    checksum="${checksum//\{arch\}/$release_arch}"
+    checksum="${checksum//\{release_arch\}/$release_arch}"
+    checksum="${checksum//\{repo\}/$repo}"
+    checksum="${checksum//\{tag\}/$tag}"
+    checksum="${checksum//\{asset\}/$asset}"
+    checksum="${checksum//\{font\}/$font}"
+    if [[ "$checksum" == *'{'* || "$checksum" == *'}'* ]]; then
+      printf 'Invalid release metadata: unexpanded checksum placeholder\n' >&2
+      return 1
+    fi
+  fi
+  case "$field" in
+    repo) printf '%s\n' "$repo" ;;
+    tag) printf '%s\n' "$tag" ;;
+    arch) printf '%s\n' "$release_arch" ;;
+    asset) printf '%s\n' "$asset" ;;
+    url) printf 'https://github.com/%s/releases/download/%s/%s\n' "$repo" "$tag" "$asset" ;;
+    checksum) printf '%s\n' "$checksum" ;;
+  esac
 }

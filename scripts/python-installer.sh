@@ -27,16 +27,13 @@ trap '[[ -z "$temporary" ]] || rm -rf -- "$temporary"' EXIT
 if [[ -z "$uv_command" ]] || ! catalog_has_python "$uv_command"; then
   log_warn "Existing uv cannot resolve Python $python_version; using verified private uv $uv_version"
   temporary="$(mktemp -d)"
-  case "$(get_arch)" in
-    amd64) target=x86_64-unknown-linux-gnu ;;
-    arm64) target=aarch64-unknown-linux-gnu ;;
-    *) exit 1 ;;
-  esac
-  asset="uv-${target}.tar.gz"
-  base="https://github.com/astral-sh/uv/releases/download/${uv_version}"
-  download_verified "$base/$asset" "$temporary/uv.tar.gz" "$base/$asset.sha256" "$asset"
+  uv_arch="$(get_arch)"
+  asset="$(package_release_field languages uv "$uv_version" "$uv_arch" asset)"
+  url="$(package_release_field languages uv "$uv_version" "$uv_arch" url)"
+  checksum_url="$(package_release_field languages uv "$uv_version" "$uv_arch" checksum)"
+  download_verified "$url" "$temporary/uv.tar.gz" "$checksum_url" "$asset"
   tar -xzf "$temporary/uv.tar.gz" -C "$temporary"
-  uv_command="$temporary/uv-$target/uv"
+  uv_command="$temporary/${asset%.tar.gz}/uv"
   version_ge "$("$uv_command" --version)" "$uv_version" || exit 1
   if ! catalog_has_python "$uv_command"; then
     log_error "Pinned uv $uv_version has no Python $python_version download for this host; update the grouped pins and retry"

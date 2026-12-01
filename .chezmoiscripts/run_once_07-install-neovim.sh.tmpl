@@ -14,16 +14,8 @@ if runtime_is_current nvim "$NVIM_VERSION" "$NVIM_CURRENT"; then
   print_summary "Neovim"
   exit 0
 fi
-case "$(get_arch)" in
-  amd64)
-    NVIM_ARCH=x86_64
-    ;;
-  arm64)
-    NVIM_ARCH=arm64
-    ;;
-  *) log_error "Unsupported Neovim architecture: $(get_arch)"; exit 1 ;;
-esac
-NVIM_SHA="$(package_metadata editor neovim "sha256_$(get_arch)")"
+NVIM_HOST_ARCH="$(get_arch)"
+NVIM_SHA="$(package_metadata editor neovim "sha256_$NVIM_HOST_ARCH")"
 
 NVIM_ROOT="$HOME/.local/share/dotfiles/tools/neovim/$NVIM_VERSION"
 nvim_probe() {
@@ -32,10 +24,12 @@ nvim_probe() {
 if [[ ! -x "$NVIM_ROOT/bin/nvim" ]] || ! version_ge "$(bounded_probe "$NVIM_ROOT/bin/nvim" --version 2>/dev/null | head -1 || true)" "$NVIM_VERSION"; then
   tmpdir="$(mktemp -d)"
   trap 'rm -rf -- "$tmpdir"' EXIT
-  asset="nvim-linux-${NVIM_ARCH}.tar.gz"
+  NVIM_REPO="$(package_release_field editor neovim "$NVIM_VERSION" "$NVIM_HOST_ARCH" repo)"
+  asset="$(package_release_field editor neovim "$NVIM_VERSION" "$NVIM_HOST_ARCH" asset)"
+  url="$(package_release_field editor neovim "$NVIM_VERSION" "$NVIM_HOST_ARCH" url)"
   log_info "Installing verified Neovim $NVIM_VERSION"
   download_verified \
-    "https://github.com/neovim/neovim/releases/download/v${NVIM_VERSION}/$asset" \
+    "$url" \
     "$tmpdir/$asset" "sha256:$NVIM_SHA" "$asset"
   mkdir -p "$tmpdir/app"
   tar -xzf "$tmpdir/$asset" -C "$tmpdir/app" --strip-components=1
@@ -44,7 +38,7 @@ if [[ ! -x "$NVIM_ROOT/bin/nvim" ]] || ! version_ge "$(bounded_probe "$NVIM_ROOT
     print_summary "Neovim"
     exit 0
   fi
-  install_managed_app "$tmpdir/app" "$NVIM_ROOT" nvim "$NVIM_VERSION" github:neovim/neovim nvim_probe nvim
+  install_managed_app "$tmpdir/app" "$NVIM_ROOT" nvim "$NVIM_VERSION" "github:$NVIM_REPO" nvim_probe nvim
   rm -rf "$tmpdir"
   if [[ -n "$NVIM_CURRENT" ]]; then
     ((_UPGRADED++)) || true

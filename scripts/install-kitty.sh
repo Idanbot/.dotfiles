@@ -21,22 +21,17 @@ elif (($#)); then
 fi
 
 current="$("$TARGET/bin/kitty" --version 2>/dev/null || true)"
+if [[ "$FORCE" == false ]]; then
+  decision_blocks_mutation kitty terminal.kitty "$VERSION" && exit 0
+fi
 if [[ "$FORCE" == false && -x "$TARGET/bin/kitty" ]] && version_ge "$current" "$VERSION"; then
   log_skip "Kitty $VERSION already installed or newer"
   exit 0
 fi
 
-case "$ARCH" in
-  amd64) RELEASE_ARCH=x86_64 ;;
-  arm64) RELEASE_ARCH=arm64 ;;
-  *)
-    log_error "Unsupported Kitty architecture: $ARCH"
-    exit 1
-    ;;
-esac
-
-ASSET="kitty-${VERSION}-${RELEASE_ARCH}.txz"
-URL="https://github.com/kovidgoyal/kitty/releases/download/v${VERSION}/${ASSET}"
+REPO="$(package_release_field terminal kitty "$VERSION" "$ARCH" repo)"
+ASSET="$(package_release_field terminal kitty "$VERSION" "$ARCH" asset)"
+URL="$(package_release_field terminal kitty "$VERSION" "$ARCH" url)"
 PARENT="$(dirname "$TARGET")"
 mkdir -p "$PARENT"
 STAGING="$(mktemp -d "$PARENT/.kitty-install.XXXXXXXX")"
@@ -58,7 +53,7 @@ tar -xJf "$ARCHIVE" -C "$NEW_APP"
 kitty_probe() {
   "$1/bin/kitty" --version && "$1/bin/kitten" --version
 }
-install_managed_app "$NEW_APP" "$TARGET" kitty "$VERSION" github:kovidgoyal/kitty kitty_probe kitty kitten
+install_managed_app "$NEW_APP" "$TARGET" kitty "$VERSION" "github:$REPO" kitty_probe kitty kitten
 
 for desktop_file in kitty.desktop kitty-open.desktop; do
   install_kitty_launcher "$TARGET" "$desktop_file" "$VERSION"

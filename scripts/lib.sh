@@ -27,3 +27,7 @@ source "$DOTFILES_SOURCE_DIR/scripts/lib/state-lock.sh"
 # fallbacks. Installers deliberately prepend a newly selected runtime themselves.
 append_runtime_paths "$HOME/.local/bin" "$(npm_global_prefix)/bin" \
   "$HOME/.cargo/bin" "$HOME/.fzf/bin" /usr/local/go/bin
+
+# Populate package/metadata/plan lookup tables once per section shell so
+# $(package_version ...)/$(package_metadata ...) subshells reuse parent memory.
+_packages_ensure_cache >/dev/null 2>&1 || true

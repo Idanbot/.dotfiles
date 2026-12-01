@@ -12,8 +12,14 @@ ARCH="$(get_arch)"
 # fzf source is a checksum-pinned chezmoi external; its installer is never run.
 FZF_VERSION="$(package_version core fzf 0.74.0)"
 FZF_BINARY="$HOME/.fzf/bin/fzf"
+FZF_ACTIVE_PATH="$(command -v fzf 2>/dev/null || true)"
+if [[ -z "$FZF_ACTIVE_PATH" && -x "$FZF_BINARY" ]]; then
+  FZF_ACTIVE_PATH="$FZF_BINARY"
+fi
 FZF_CURRENT="$(observe_version "$FZF_BINARY" --version || true)"
-if [[ -x "$FZF_BINARY" ]] && version_ge "$FZF_CURRENT" "$FZF_VERSION"; then
+if decision_blocks_mutation fzf core.fzf "$FZF_VERSION" "$FZF_ACTIVE_PATH"; then
+  :
+elif [[ -x "$FZF_BINARY" ]] && version_ge "$FZF_CURRENT" "$FZF_VERSION"; then
   log_skip "fzf already installed or newer"
 elif [[ -x "$FZF_BINARY" && -z "$(extract_version "$FZF_CURRENT" || true)" ]]; then
   log_warn "Preserving fzf with an unknown or timed-out version"
@@ -23,24 +29,18 @@ elif [[ -e "$FZF_BINARY" || -L "$FZF_BINARY" ]] &&
 else
   (
     FZF_ARCH="$(get_arch)"
-    case "$FZF_ARCH" in
-      amd64 | arm64) ;;
-      *)
-        log_error "Unsupported fzf release architecture"
-        exit 1
-        ;;
-    esac
     tmpdir="$(mktemp -d)"
     trap 'rm -rf -- "$tmpdir"' EXIT
-    asset="fzf-${FZF_VERSION}-linux_${FZF_ARCH}.tar.gz"
-    release="https://github.com/junegunn/fzf/releases/download/v${FZF_VERSION}"
-    download_verified "$release/$asset" "$tmpdir/$asset" \
-      "$release/fzf_${FZF_VERSION}_checksums.txt" "$asset"
+    repo="$(package_release_field core fzf "$FZF_VERSION" "$FZF_ARCH" repo)"
+    asset="$(package_release_field core fzf "$FZF_VERSION" "$FZF_ARCH" asset)"
+    url="$(package_release_field core fzf "$FZF_VERSION" "$FZF_ARCH" url)"
+    checksum_url="$(package_release_field core fzf "$FZF_VERSION" "$FZF_ARCH" checksum)"
+    download_verified "$url" "$tmpdir/$asset" "$checksum_url" "$asset"
     tar --no-same-owner -xzf "$tmpdir/$asset" -C "$tmpdir" fzf
     chmod +x "$tmpdir/fzf"
     version_ge "$(bounded_probe "$tmpdir/fzf" --version)" "$FZF_VERSION"
     DOTFILES_BIN_DIR="$HOME/.fzf/bin" install_managed_binary \
-      "$tmpdir/fzf" fzf "$FZF_VERSION" github:junegunn/fzf 'fzf --version'
+      "$tmpdir/fzf" fzf "$FZF_VERSION" "github:$repo" 'fzf --version'
   )
   ((_INSTALLED++)) || true
   log_success "Verified fzf $FZF_VERSION installed"
@@ -54,96 +54,114 @@ if is_installed batcat; then
   managed_link "$(command -v batcat)" "$HOME/.local/bin/bat" bat distro
 fi
 
-case "$ARCH" in
-  amd64)
-    RELEASE_ARCH=x86_64
-    AST_GREP_ARCH=x86_64
-    GITLEAKS_ARCH=x64
-    ;;
-  arm64)
-    RELEASE_ARCH=aarch64
-    AST_GREP_ARCH=aarch64
-    GITLEAKS_ARCH=arm64
-    ;;
-  *)
-    log_error "Unsupported release architecture: $ARCH"
-    exit 1
-    ;;
-esac
 EZA_SHA="$(package_metadata core eza "sha256_$ARCH")"
-
 EZA_VERSION="$(package_version core eza 0.23.4)"
+EZA_REPO="$(package_release_field core eza "$EZA_VERSION" "$ARCH" repo)"
+EZA_TAG="$(package_release_field core eza "$EZA_VERSION" "$ARCH" tag)"
+EZA_ASSET="$(package_release_field core eza "$EZA_VERSION" "$ARCH" asset)"
 install_github_archive \
-  eza eza-community/eza "v${EZA_VERSION#v}" \
-  "eza_${RELEASE_ARCH}-unknown-linux-gnu.tar.gz" ./eza \
+  eza "$EZA_REPO" "$EZA_TAG" \
+  "$EZA_ASSET" ./eza \
   "sha256:$EZA_SHA" \
   'eza --version'
 
 LAZYGIT_VERSION="$(package_version core lazygit 0.63.0)"
+LAZYGIT_REPO="$(package_release_field core lazygit "$LAZYGIT_VERSION" "$ARCH" repo)"
+LAZYGIT_TAG="$(package_release_field core lazygit "$LAZYGIT_VERSION" "$ARCH" tag)"
+LAZYGIT_ASSET="$(package_release_field core lazygit "$LAZYGIT_VERSION" "$ARCH" asset)"
+LAZYGIT_CHECKSUM="$(package_release_field core lazygit "$LAZYGIT_VERSION" "$ARCH" checksum)"
 install_github_archive \
-  lazygit jesseduffield/lazygit "v${LAZYGIT_VERSION#v}" \
-  "lazygit_{version}_linux_${RELEASE_ARCH}.tar.gz" lazygit \
-  "https://github.com/jesseduffield/lazygit/releases/download/{tag}/checksums.txt" \
+  lazygit "$LAZYGIT_REPO" "$LAZYGIT_TAG" \
+  "$LAZYGIT_ASSET" lazygit \
+  "$LAZYGIT_CHECKSUM" \
   'lazygit --version'
 
 STARSHIP_VERSION="$(package_version core starship 1.26.0)"
+STARSHIP_REPO="$(package_release_field core starship "$STARSHIP_VERSION" "$ARCH" repo)"
+STARSHIP_TAG="$(package_release_field core starship "$STARSHIP_VERSION" "$ARCH" tag)"
 STARSHIP_ASSET="$(package_release_field core starship "$STARSHIP_VERSION" "$ARCH" asset)"
+STARSHIP_CHECKSUM="$(package_release_field core starship "$STARSHIP_VERSION" "$ARCH" checksum)"
 install_github_archive \
-  starship starship/starship "v${STARSHIP_VERSION#v}" \
+  starship "$STARSHIP_REPO" "$STARSHIP_TAG" \
   "$STARSHIP_ASSET" starship \
-  "https://github.com/starship/starship/releases/download/{tag}/$STARSHIP_ASSET.sha256" \
+  "$STARSHIP_CHECKSUM" \
   'starship --version'
 
 SOPS_VERSION="$(package_version core sops 3.13.2)"
+SOPS_REPO="$(package_release_field core sops "$SOPS_VERSION" "$ARCH" repo)"
+SOPS_TAG="$(package_release_field core sops "$SOPS_VERSION" "$ARCH" tag)"
+SOPS_ASSET="$(package_release_field core sops "$SOPS_VERSION" "$ARCH" asset)"
+SOPS_CHECKSUM="$(package_release_field core sops "$SOPS_VERSION" "$ARCH" checksum)"
 install_github_binary \
-  sops getsops/sops "v${SOPS_VERSION#v}" "sops-{tag}.linux.${ARCH}" sops \
-  "https://github.com/getsops/sops/releases/download/{tag}/sops-{tag}.checksums.txt" \
+  sops "$SOPS_REPO" "$SOPS_TAG" "$SOPS_ASSET" sops \
+  "$SOPS_CHECKSUM" \
   'sops --version'
 
 LAZYDOCKER_VERSION="$(package_version core lazydocker 0.25.2)"
+LAZYDOCKER_REPO="$(package_release_field core lazydocker "$LAZYDOCKER_VERSION" "$ARCH" repo)"
+LAZYDOCKER_TAG="$(package_release_field core lazydocker "$LAZYDOCKER_VERSION" "$ARCH" tag)"
+LAZYDOCKER_ASSET="$(package_release_field core lazydocker "$LAZYDOCKER_VERSION" "$ARCH" asset)"
+LAZYDOCKER_CHECKSUM="$(package_release_field core lazydocker "$LAZYDOCKER_VERSION" "$ARCH" checksum)"
 install_github_archive \
-  lazydocker jesseduffield/lazydocker "v${LAZYDOCKER_VERSION#v}" \
-  "lazydocker_{version}_Linux_${RELEASE_ARCH}.tar.gz" lazydocker \
-  "https://github.com/jesseduffield/lazydocker/releases/download/{tag}/checksums.txt" \
+  lazydocker "$LAZYDOCKER_REPO" "$LAZYDOCKER_TAG" \
+  "$LAZYDOCKER_ASSET" lazydocker \
+  "$LAZYDOCKER_CHECKSUM" \
   'lazydocker --version'
 
 TEALDEER_VERSION="$(package_version core tealdeer 1.8.1)"
+TEALDEER_REPO="$(package_release_field core tealdeer "$TEALDEER_VERSION" "$ARCH" repo)"
+TEALDEER_TAG="$(package_release_field core tealdeer "$TEALDEER_VERSION" "$ARCH" tag)"
+TEALDEER_ASSET="$(package_release_field core tealdeer "$TEALDEER_VERSION" "$ARCH" asset)"
+TEALDEER_CHECKSUM="$(package_release_field core tealdeer "$TEALDEER_VERSION" "$ARCH" checksum)"
 install_github_binary \
-  tldr dbrgn/tealdeer "v${TEALDEER_VERSION#v}" \
-  "tealdeer-linux-${RELEASE_ARCH}-musl" tldr \
-  "https://github.com/dbrgn/tealdeer/releases/download/{tag}/tealdeer-linux-${RELEASE_ARCH}-musl.sha256" \
+  tldr "$TEALDEER_REPO" "$TEALDEER_TAG" \
+  "$TEALDEER_ASSET" tldr \
+  "$TEALDEER_CHECKSUM" \
   'tldr --version'
 tldr --update || log_warn "tealdeer cache update is temporarily unavailable"
 
 CURLIE_VERSION="$(package_version core curlie 1.8.2)"
+CURLIE_REPO="$(package_release_field core curlie "$CURLIE_VERSION" "$ARCH" repo)"
+CURLIE_TAG="$(package_release_field core curlie "$CURLIE_VERSION" "$ARCH" tag)"
+CURLIE_ASSET="$(package_release_field core curlie "$CURLIE_VERSION" "$ARCH" asset)"
+CURLIE_CHECKSUM="$(package_release_field core curlie "$CURLIE_VERSION" "$ARCH" checksum)"
 install_github_archive \
-  curlie rs/curlie "v${CURLIE_VERSION#v}" \
-  "curlie_${CURLIE_VERSION}_linux_${ARCH}.tar.gz" curlie \
-  "https://github.com/rs/curlie/releases/download/{tag}/curlie_${CURLIE_VERSION}_checksums.txt" \
+  curlie "$CURLIE_REPO" "$CURLIE_TAG" \
+  "$CURLIE_ASSET" curlie \
+  "$CURLIE_CHECKSUM" \
   'curlie version'
 
 TRIPPY_SHA="$(package_metadata core trippy "sha256_$ARCH")"
 TRIPPY_VERSION="$(package_version core trippy 0.13.0)"
+TRIPPY_REPO="$(package_release_field core trippy "$TRIPPY_VERSION" "$ARCH" repo)"
+TRIPPY_TAG="$(package_release_field core trippy "$TRIPPY_VERSION" "$ARCH" tag)"
+TRIPPY_ASSET="$(package_release_field core trippy "$TRIPPY_VERSION" "$ARCH" asset)"
 install_github_archive \
-  trip fujiapple852/trippy "${TRIPPY_VERSION}" \
-  "trippy-${TRIPPY_VERSION}-${RELEASE_ARCH}-unknown-linux-musl.tar.gz" \
-  "trippy-${TRIPPY_VERSION}-${RELEASE_ARCH}-unknown-linux-musl/trip" \
+  trip "$TRIPPY_REPO" "$TRIPPY_TAG" \
+  "$TRIPPY_ASSET" \
+  "${TRIPPY_ASSET%.tar.gz}/trip" \
   "sha256:$TRIPPY_SHA" \
   'trip --version'
 
 AST_GREP_SHA="$(package_metadata core ast_grep "sha256_$ARCH")"
 AST_GREP_VERSION="$(package_version core ast_grep 0.45.0)"
+AST_GREP_REPO="$(package_release_field core ast_grep "$AST_GREP_VERSION" "$ARCH" repo)"
+AST_GREP_TAG="$(package_release_field core ast_grep "$AST_GREP_VERSION" "$ARCH" tag)"
+AST_GREP_ASSET="$(package_release_field core ast_grep "$AST_GREP_VERSION" "$ARCH" asset)"
 install_github_archive \
-  ast-grep ast-grep/ast-grep "${AST_GREP_VERSION#v}" \
-  "app-${AST_GREP_ARCH}-unknown-linux-gnu.zip" ast-grep \
+  ast-grep "$AST_GREP_REPO" "$AST_GREP_TAG" \
+  "$AST_GREP_ASSET" ast-grep \
   "sha256:$AST_GREP_SHA" \
   'ast-grep --version'
 
 GITLEAKS_SHA="$(package_metadata core gitleaks "sha256_$ARCH")"
 GITLEAKS_VERSION="$(package_version core gitleaks 8.30.1)"
+GITLEAKS_REPO="$(package_release_field core gitleaks "$GITLEAKS_VERSION" "$ARCH" repo)"
+GITLEAKS_TAG="$(package_release_field core gitleaks "$GITLEAKS_VERSION" "$ARCH" tag)"
+GITLEAKS_ASSET="$(package_release_field core gitleaks "$GITLEAKS_VERSION" "$ARCH" asset)"
 install_github_archive \
-  gitleaks gitleaks/gitleaks "v${GITLEAKS_VERSION#v}" \
-  "gitleaks_${GITLEAKS_VERSION#v}_linux_${GITLEAKS_ARCH}.tar.gz" gitleaks \
+  gitleaks "$GITLEAKS_REPO" "$GITLEAKS_TAG" \
+  "$GITLEAKS_ASSET" gitleaks \
   "sha256:$GITLEAKS_SHA" \
   'gitleaks version'
 

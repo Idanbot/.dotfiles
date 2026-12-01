@@ -9,6 +9,7 @@ bootstrap:
     asset_template: "chezmoi_{version}_linux_{arch}.tar.gz"
     arch_amd64: amd64
     arch_arm64: arm64
+    checksum_template: "https://github.com/{repo}/releases/download/{tag}/chezmoi_{version}_checksums.txt"
     integrity: upstream-checksum
     osv_ecosystem: Go
     osv_package: "chezmoi.io/chezmoi/v{major}"
@@ -24,6 +25,11 @@ core:
     source: external
     owner: chezmoi-external
     repo: junegunn/fzf
+    tag_template: "v{version}"
+    asset_template: "fzf-{version}-linux_{arch}.tar.gz"
+    arch_amd64: amd64
+    arch_arm64: arm64
+    checksum_template: "https://github.com/{repo}/releases/download/{tag}/fzf_{version}_checksums.txt"
     integrity: pinned-sha256
     osv_ecosystem: Go
     osv_package: github.com/junegunn/fzf
@@ -68,7 +74,7 @@ core:
     arch_amd64: x86_64
     arch_arm64: arm64
     binary: lazygit
-    checksum_template: https://github.com/jesseduffield/lazygit/releases/download/{tag}/checksums.txt
+    checksum_template: "https://github.com/{repo}/releases/download/{tag}/checksums.txt"
     integrity: upstream-checksum
     osv_ecosystem: Go
     osv_package: github.com/jesseduffield/lazygit
@@ -86,6 +92,7 @@ core:
     arch_amd64: x86_64-unknown-linux-gnu
     arch_arm64: aarch64-unknown-linux-musl
     binary: starship
+    checksum_template: "https://github.com/{repo}/releases/download/{tag}/{asset}.sha256"
     integrity: upstream-checksum
     osv_ecosystem: crates.io
     osv_package: starship
@@ -171,6 +178,7 @@ core:
     arch_amd64: amd64
     arch_arm64: arm64
     binary: sops
+    checksum_template: "https://github.com/{repo}/releases/download/{tag}/sops-{tag}.checksums.txt"
     integrity: upstream-checksum
     osv_ecosystem: Go
     osv_package: "github.com/getsops/sops/v{major}"
@@ -183,6 +191,7 @@ core:
     arch_amd64: x86_64
     arch_arm64: arm64
     binary: lazydocker
+    checksum_template: "https://github.com/{repo}/releases/download/{tag}/checksums.txt"
     integrity: upstream-checksum
     osv_ecosystem: Go
     osv_package: github.com/jesseduffield/lazydocker
@@ -195,6 +204,7 @@ core:
     arch_amd64: x86_64
     arch_arm64: aarch64
     binary: tldr
+    checksum_template: "https://github.com/{repo}/releases/download/{tag}/{asset}.sha256"
     integrity: upstream-checksum
     osv_ecosystem: crates.io
     osv_package: tealdeer
@@ -207,6 +217,7 @@ core:
     arch_amd64: amd64
     arch_arm64: arm64
     binary: curlie
+    checksum_template: "https://github.com/{repo}/releases/download/{tag}/curlie_{version}_checksums.txt"
     integrity: upstream-checksum
     osv_ecosystem: Go
     osv_package: github.com/rs/curlie
@@ -310,6 +321,7 @@ languages:
     arch_amd64: x86_64
     arch_arm64: aarch64
     binary: uv
+    checksum_template: "https://github.com/{repo}/releases/download/{tag}/{asset}.sha256"
     integrity: upstream-checksum
     osv_ecosystem: PyPI
     osv_package: uv
@@ -324,6 +336,7 @@ history:
     arch_amd64: x86_64
     arch_arm64: aarch64
     binary: atuin
+    checksum_template: "https://github.com/{repo}/releases/download/{tag}/{asset}.sha256"
     integrity: upstream-checksum
     osv_ecosystem: crates.io
     osv_package: atuin
@@ -383,6 +396,7 @@ cloud:
     arch_amd64: amd64
     arch_arm64: arm64
     binary: k9s
+    checksum_template: "https://github.com/{repo}/releases/download/{tag}/checksums.sha256"
     integrity: upstream-checksum
     osv_ecosystem: Go
     osv_package: github.com/derailed/k9s
@@ -424,6 +438,7 @@ cloud:
     arch_amd64: 64bit
     arch_arm64: arm64
     binary: s5cmd
+    checksum_template: "https://github.com/{repo}/releases/download/{tag}/s5cmd_checksums.txt"
     integrity: upstream-checksum
     osv_ecosystem: Go
     osv_package: "github.com/peak/s5cmd/v{major}"
@@ -442,6 +457,7 @@ cloud:
     arch_amd64: amd64
     arch_arm64: arm64
     binary: stern
+    checksum_template: "https://github.com/{repo}/releases/download/{tag}/checksums.txt"
     integrity: upstream-checksum
     osv_ecosystem: Go
     osv_package: github.com/stern/stern
@@ -454,6 +470,7 @@ cloud:
     arch_amd64: amd64
     arch_arm64: arm64
     binary: helmfile
+    checksum_template: "https://github.com/{repo}/releases/download/{tag}/helmfile_{version}_checksums.txt"
     integrity: upstream-checksum
     osv_ecosystem: Go
     osv_package: github.com/helmfile/helmfile
@@ -466,6 +483,7 @@ cloud:
     arch_amd64: x86_64
     arch_arm64: arm64
     binary: kubectx
+    checksum_template: "https://github.com/{repo}/releases/download/{tag}/checksums.txt"
     integrity: upstream-checksum
     osv_ecosystem: Go
     osv_package: github.com/ahmetb/kubectx
@@ -478,6 +496,7 @@ cloud:
     arch_amd64: x86_64
     arch_arm64: arm64
     binary: kubens
+    checksum_template: "https://github.com/{repo}/releases/download/{tag}/checksums.txt"
     integrity: upstream-checksum
     osv_ecosystem: Go
     osv_package: github.com/ahmetb/kubectx
@@ -490,6 +509,7 @@ cloud:
     arch_amd64: amd64
     arch_arm64: arm64
     binary: kubecolor
+    checksum_template: "https://github.com/{repo}/releases/download/{tag}/checksums.txt"
     integrity: upstream-checksum
     osv_ecosystem: Go
     osv_package: github.com/kubecolor/kubecolor
@@ -592,6 +612,7 @@ fonts:
     asset_template: "{font}.zip"
     arch_amd64: shared
     arch_arm64: shared
+    checksum_template: "https://github.com/{repo}/releases/download/{tag}/SHA-256.txt"
     integrity: upstream-checksum
 
 ai_tools:
@@ -697,7 +718,7 @@ media:
     tag_template: "v{version}"
     asset_template: "rmpc-v{version}-{arch}-unknown-linux-gnu.tar.gz"
     arch_amd64: x86_64
-    arch_arm64: arm64
+    arch_arm64: aarch64
     binary: rmpc
     integrity: pinned-sha256
     sha256_amd64: b03d4b777cf0afe61107abb4ee847b7c6539b8f5c76555fd759cd15a6c1ff604

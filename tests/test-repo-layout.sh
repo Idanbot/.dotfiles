@@ -103,7 +103,9 @@ else
 fi
 
 if grep -Fq 'repo: skyhook-io/radar' "$DOTFILES_DIR/packages.meta.yaml" &&
-  grep -Fq 'kubectl-radar skyhook-io/radar' "$CLOUD_INSTALLER" &&
+  grep -Fq 'package_release_field cloud radar' "$CLOUD_INSTALLER" &&
+  grep -Fq 'install_github_archive' "$CLOUD_INSTALLER" &&
+  grep -Fq 'kubectl-radar "$RADAR_REPO"' "$CLOUD_INSTALLER" &&
   grep -Fq 'managed_link "$HOME/.local/bin/kubectl-radar"' "$CLOUD_INSTALLER"; then
   pass "Radar is checksum-pinned and installed as a kubectl plugin with shorthand"
 else
@@ -236,8 +238,12 @@ if ! grep -Eq 'SERENA_VERSION|CONTEXT_MODE_VERSION|agent-mcp enable|mcp add|inst
   grep -Fq 'install_uv_tool graphify graphifyy "$GRAPHIFY_VERSION" 3.13' "$AI_INSTALLER" &&
   grep -Fq 'graphify install --platform agents' "$ADDON_INSTALLER" &&
   grep -Fq 'package_version ai_tools rtk' "$AI_INSTALLER" &&
-  grep -Fq 'install_github_archive rtk rtk-ai/rtk' "$AI_INSTALLER" &&
-  grep -Fq 'install_github_archive bun oven-sh/bun' "$AI_INSTALLER" &&
+  grep -Fq 'package_release_field ai_tools rtk' "$AI_INSTALLER" &&
+  grep -Fq 'install_github_archive rtk' "$AI_INSTALLER" &&
+  grep -Fq 'package_release_field ai_tools bun' "$AI_INSTALLER" &&
+  grep -Fq 'install_github_archive bun' "$AI_INSTALLER" &&
+  grep -Fq 'repo: rtk-ai/rtk' "$DOTFILES_DIR/packages.meta.yaml" &&
+  grep -Fq 'repo: oven-sh/bun' "$DOTFILES_DIR/packages.meta.yaml" &&
   grep -Fq 'install_github_agent_skill ponytail DietrichGebert/ponytail' "$ADDON_INSTALLER" &&
   grep -Fq 'omp_install_package omp-ponytail-caveman' "$ADDON_INSTALLER"; then
   pass "standalone agent tools are separate from optional integrations"

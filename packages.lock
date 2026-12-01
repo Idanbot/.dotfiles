@@ -3,7 +3,7 @@
 
 generated_from:
   packages: 4b2070a4c3988fc254126330b97480cb3851c98decba810bbacbb61029a9b1fd
-  metadata: 6580ae1b02aeb3ab4f01b2b6c25f477658e97dc58d36c98b44a24624df71315c
+  metadata: 1ce7c0060d08d8f2657b156117ec050d051f4d9db885038e1b5dd1f6aabcf776
 
 tools:
   - section: bootstrap
@@ -16,6 +16,7 @@ tools:
     asset_template: "chezmoi_{version}_linux_{arch}.tar.gz"
     arch_amd64: amd64
     arch_arm64: arm64
+    checksum_template: "https://github.com/{repo}/releases/download/{tag}/chezmoi_{version}_checksums.txt"
     integrity: upstream-checksum
   - section: core
     name: bubblewrap
@@ -31,6 +32,11 @@ tools:
     source: external
     owner: chezmoi-external
     repo: junegunn/fzf
+    tag_template: "v{version}"
+    asset_template: "fzf-{version}-linux_{arch}.tar.gz"
+    arch_amd64: amd64
+    arch_arm64: arm64
+    checksum_template: "https://github.com/{repo}/releases/download/{tag}/fzf_{version}_checksums.txt"
     integrity: pinned-sha256
   - section: core
     name: fd
@@ -81,7 +87,7 @@ tools:
     asset_template: "lazygit_{version}_linux_{arch}.tar.gz"
     arch_amd64: x86_64
     arch_arm64: arm64
-    checksum_template: "https://github.com/jesseduffield/lazygit/releases/download/{tag}/checksums.txt"
+    checksum_template: "https://github.com/{repo}/releases/download/{tag}/checksums.txt"
     integrity: upstream-checksum
   - section: core
     name: btop
@@ -101,6 +107,7 @@ tools:
     asset_template: "starship-{arch}.tar.gz"
     arch_amd64: x86_64-unknown-linux-gnu
     arch_arm64: aarch64-unknown-linux-musl
+    checksum_template: "https://github.com/{repo}/releases/download/{tag}/{asset}.sha256"
     integrity: upstream-checksum
   - section: core
     name: github_cli
@@ -208,6 +215,7 @@ tools:
     asset_template: "sops-v{version}.linux.{arch}"
     arch_amd64: amd64
     arch_arm64: arm64
+    checksum_template: "https://github.com/{repo}/releases/download/{tag}/sops-{tag}.checksums.txt"
     integrity: upstream-checksum
   - section: core
     name: lazydocker
@@ -220,6 +228,7 @@ tools:
     asset_template: "lazydocker_{version}_Linux_{arch}.tar.gz"
     arch_amd64: x86_64
     arch_arm64: arm64
+    checksum_template: "https://github.com/{repo}/releases/download/{tag}/checksums.txt"
     integrity: upstream-checksum
   - section: core
     name: tealdeer
@@ -232,6 +241,7 @@ tools:
     asset_template: "tealdeer-linux-{arch}-musl"
     arch_amd64: x86_64
     arch_arm64: aarch64
+    checksum_template: "https://github.com/{repo}/releases/download/{tag}/{asset}.sha256"
     integrity: upstream-checksum
   - section: core
     name: curlie
@@ -244,6 +254,7 @@ tools:
     asset_template: "curlie_{version}_linux_{arch}.tar.gz"
     arch_amd64: amd64
     arch_arm64: arm64
+    checksum_template: "https://github.com/{repo}/releases/download/{tag}/curlie_{version}_checksums.txt"
     integrity: upstream-checksum
   - section: core
     name: trippy
@@ -355,6 +366,7 @@ tools:
     asset_template: "uv-{arch}-unknown-linux-gnu.tar.gz"
     arch_amd64: x86_64
     arch_arm64: aarch64
+    checksum_template: "https://github.com/{repo}/releases/download/{tag}/{asset}.sha256"
     integrity: upstream-checksum
   - section: history
     name: atuin
@@ -367,6 +379,7 @@ tools:
     asset_template: "atuin-{arch}-unknown-linux-gnu.tar.gz"
     arch_amd64: x86_64
     arch_arm64: aarch64
+    checksum_template: "https://github.com/{repo}/releases/download/{tag}/{asset}.sha256"
     integrity: upstream-checksum
   - section: editor
     name: neovim
@@ -458,6 +471,7 @@ tools:
     asset_template: "k9s_Linux_{arch}.tar.gz"
     arch_amd64: amd64
     arch_arm64: arm64
+    checksum_template: "https://github.com/{repo}/releases/download/{tag}/checksums.sha256"
     integrity: upstream-checksum
   - section: cloud
     name: aws_cli
@@ -505,6 +519,7 @@ tools:
     asset_template: "s5cmd_{version}_Linux-{arch}.tar.gz"
     arch_amd64: 64bit
     arch_arm64: arm64
+    checksum_template: "https://github.com/{repo}/releases/download/{tag}/s5cmd_checksums.txt"
     integrity: upstream-checksum
   - section: cloud
     name: kcat
@@ -525,6 +540,7 @@ tools:
     asset_template: "stern_{version}_linux_{arch}.tar.gz"
     arch_amd64: amd64
     arch_arm64: arm64
+    checksum_template: "https://github.com/{repo}/releases/download/{tag}/checksums.txt"
     integrity: upstream-checksum
   - section: cloud
     name: helmfile
@@ -537,6 +553,7 @@ tools:
     asset_template: "helmfile_{version}_linux_{arch}.tar.gz"
     arch_amd64: amd64
     arch_arm64: arm64
+    checksum_template: "https://github.com/{repo}/releases/download/{tag}/helmfile_{version}_checksums.txt"
     integrity: upstream-checksum
   - section: cloud
     name: kubectx
@@ -549,6 +566,7 @@ tools:
     asset_template: "kubectx_v{version}_linux_{arch}.tar.gz"
     arch_amd64: x86_64
     arch_arm64: arm64
+    checksum_template: "https://github.com/{repo}/releases/download/{tag}/checksums.txt"
     integrity: upstream-checksum
   - section: cloud
     name: kubens
@@ -561,6 +579,7 @@ tools:
     asset_template: "kubens_v{version}_linux_{arch}.tar.gz"
     arch_amd64: x86_64
     arch_arm64: arm64
+    checksum_template: "https://github.com/{repo}/releases/download/{tag}/checksums.txt"
     integrity: upstream-checksum
   - section: cloud
     name: kubecolor
@@ -573,6 +592,7 @@ tools:
     asset_template: "kubecolor_{version}_linux_{arch}.tar.gz"
     arch_amd64: amd64
     arch_arm64: arm64
+    checksum_template: "https://github.com/{repo}/releases/download/{tag}/checksums.txt"
     integrity: upstream-checksum
   - section: cloud
     name: radar
@@ -648,6 +668,7 @@ tools:
     asset_template: "{font}.zip"
     arch_amd64: shared
     arch_arm64: shared
+    checksum_template: "https://github.com/{repo}/releases/download/{tag}/SHA-256.txt"
     integrity: upstream-checksum
   - section: ai_tools
     name: claude_cli
@@ -774,7 +795,7 @@ tools:
     tag_template: "v{version}"
     asset_template: "rmpc-v{version}-{arch}-unknown-linux-gnu.tar.gz"
     arch_amd64: x86_64
-    arch_arm64: arm64
+    arch_arm64: aarch64
     sha256_amd64: b03d4b777cf0afe61107abb4ee847b7c6539b8f5c76555fd759cd15a6c1ff604
     sha256_arm64: 12d9bb3bcabfe90c0573afac9b11e20333262872966a8769967611b578ff7328
     integrity: pinned-sha256

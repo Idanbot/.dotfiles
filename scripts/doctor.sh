@@ -361,21 +361,9 @@ fi
 
 doctor_step "Source, State & Security"
 if [[ -n "${DOTFILES_VERSION_PLAN:-}" ]]; then
-  if /usr/bin/python3 - "$DOTFILES_VERSION_PLAN" <<'PY'; then
-import json
-import sys
-with open(sys.argv[1]) as handle:
-    plan = json.load(handle)
-for ident in ("system.git_credential_manager", "editor.neovim"):
-    entry = plan.get("tools", {}).get(ident, {})
-    decision = entry.get("decision")
-    if decision is not None:
-        assert decision["schema"] == 1
-        assert decision["operation"] in {"install", "update", "preserve", "noop"}
-        assert decision["target"] == entry["target"]
-        assert decision["reason"] == entry["action"]
-PY
-    result pass install-decisions "Supported backend decisions are internally consistent"
+  if validated_decisions="$(/usr/bin/python3 "$DOTFILES_SOURCE_DIR/scripts/install-policy.py" \
+    validate-plan --plan "$DOTFILES_VERSION_PLAN" 2>/dev/null)"; then
+    result pass install-decisions "Run-plan backend decisions are internally consistent ($validated_decisions tools)"
   else
     result fail install-decisions "Run-plan decision contract is invalid" "start a new installation run"
   fi

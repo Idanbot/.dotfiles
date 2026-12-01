@@ -1404,6 +1404,18 @@ stage_doctor() {
     --sections "$(join_by_comma "${SELECTED_SECTIONS[@]}")"
 }
 
+prepare_metadata_cache() {
+  local cache_file="$RUN_DIR/metadata.cache"
+  [[ -f "$DOTFILES_VERSION_PLAN" && -f "$CHEZMOI_SOURCE/scripts/lib.sh" ]] || return 0
+  (
+    export DOTFILES_SOURCE_DIR="$CHEZMOI_SOURCE"
+    # shellcheck source=scripts/lib.sh
+    source "$CHEZMOI_SOURCE/scripts/lib.sh"
+    packages_write_cache "$cache_file"
+  ) || return 1
+  export DOTFILES_METADATA_CACHE="$cache_file"
+}
+
 stage_preflight() {
   local -a args=()
   local selected
@@ -1468,6 +1480,7 @@ log_info "Platform: $(get_platform) ($(get_arch))"
 
 export DOTFILES_VERSION_PLAN="$RUN_DIR/versions.json"
 run_stage preflight stage_preflight
+prepare_metadata_cache
 
 if [[ -z "$ONLY_SECTION" ]]; then
   run_stage apply stage_apply

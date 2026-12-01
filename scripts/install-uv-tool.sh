@@ -6,6 +6,7 @@ install_uv_tool() {
 
 _install_uv_tool() {
   local binary="$1" package="$2" version="$3" python="${4:-}"
+  decision_blocks_mutation "$binary" "$(tool_id_for_binary "$binary")" "$version" "$(command -v "$binary" 2>/dev/null || true)" && return 0
   if ! manager_scope uv "$package" "$binary"; then
     manager_preserved "$binary" uv 'environment or command bindings could not be verified'
     return 0

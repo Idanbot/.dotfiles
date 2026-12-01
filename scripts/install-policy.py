@@ -453,6 +453,32 @@ def version_label(entry):
     return f"version unknown (probe: {entry.get('probe', 'unknown')})" if entry["path"] else "missing"
 
 
+def decision_backend(ident, meta):
+    owner = meta.get("owner")
+    source = meta.get("source")
+    if ident in {"system.git_credential_manager", "cloud.cloudflared"} or owner == "dpkg":
+        return "dpkg"
+    if ident in {"editor.neovim", "terminal.kitty"} or owner == "dotfiles-runtime":
+        return "archive"
+    if owner == "apt" or source in {"apt", "apt_repo"}:
+        return "apt"
+    if owner == "dotfiles-binary":
+        return "binary"
+    if owner in {"npm", "node-runtime"} or source == "npm":
+        return "npm"
+    if owner == "uv" or source in {"uv", "pypi"}:
+        return "uv"
+    if owner == "rustup" or source == "rustup":
+        return "rustup"
+    if owner == "ephemeral" or source == "uvx":
+        return "uvx"
+    if ident == "cloud.aws_cli" or owner == "vendor-installer":
+        return "vendor"
+    if owner == "chezmoi-external" or source == "external":
+        return "external"
+    return source or "unknown"
+
+
 def backend_decision(entry, meta):
     action = entry["action"]
     if entry["ownership"] == "unchanged":
@@ -464,10 +490,70 @@ def backend_decision(entry, meta):
     else:
         operation = "update"
     return {"schema": 1, "operation": operation, "reason": action,
-            "backend": {"system.git_credential_manager": "dpkg", "editor.neovim": "archive"}.get(entry["id"], meta.get("source", "unknown")),
+            "backend": decision_backend(entry["id"], meta),
             "target": entry["target"], "integrity": entry.get("integrity") or {
                 key: value for key, value in meta.items() if key.startswith("sha256") or key == "integrity"},
             "evidence": {"ownership": entry["ownership"], "path": entry["path"], "version": entry["current"]}}
+
+
+def _expected_decision_operation(entry):
+    ownership = entry.get("ownership")
+    action = str(entry.get("action", ""))
+    if ownership == "unchanged":
+        return "noop"
+    if action.startswith(("skip", "preserve")):
+        return "preserve"
+    if ownership == "missing":
+        return "install"
+    return "update"
+
+
+def validate_plan_decisions(plan):
+    if not isinstance(plan, dict):
+        raise ValueError("Version plan must be a JSON object")
+    schema = plan.get("schema")
+    if schema is not None and (isinstance(schema, bool) or schema != 1):
+        raise ValueError(f"Unsupported version plan schema: {schema!r}")
+    tools = plan.get("tools")
+    if not isinstance(tools, dict):
+        raise ValueError("Version plan tools must be a JSON object")
+    validated = 0
+    for ident, entry in tools.items():
+        if not isinstance(entry, dict):
+            raise ValueError(f"Tool entry for {ident} must be a JSON object")
+        decision = entry.get("decision")
+        if decision is None:
+            if schema == 1:
+                raise ValueError(f"{ident}: missing schema-1 decision")
+            continue
+        if not isinstance(decision, dict):
+            raise ValueError(f"{ident}: decision must be a JSON object")
+        if isinstance(decision.get("schema"), bool) or decision.get("schema") != 1:
+            raise ValueError(f"{ident}: unsupported decision schema {decision.get('schema')!r}")
+        operation = decision.get("operation")
+        if operation not in {"install", "update", "preserve", "noop"}:
+            raise ValueError(f"{ident}: invalid decision operation {operation!r}")
+        if not isinstance(decision.get("backend"), str) or not decision["backend"]:
+            raise ValueError(f"{ident}: missing decision backend")
+        if decision.get("target") != entry.get("target"):
+            raise ValueError(f"{ident}: decision target does not match entry target")
+        if "action" in entry and decision.get("reason") != entry.get("action"):
+            raise ValueError(f"{ident}: decision reason does not match entry action")
+        if "integrity" not in decision:
+            raise ValueError(f"{ident}: missing decision integrity reference")
+        evidence = decision.get("evidence")
+        if not isinstance(evidence, dict):
+            raise ValueError(f"{ident}: missing decision evidence")
+        if "ownership" in entry and evidence.get("ownership") != entry.get("ownership"):
+            raise ValueError(f"{ident}: evidence ownership mismatch")
+        if "path" in entry and evidence.get("path") != entry.get("path"):
+            raise ValueError(f"{ident}: evidence path mismatch")
+        if "current" in entry and evidence.get("version") != entry.get("current"):
+            raise ValueError(f"{ident}: evidence version mismatch")
+        if "ownership" in entry and "action" in entry and operation != _expected_decision_operation(entry):
+            raise ValueError(f"{ident}: operation {operation!r} contradicts ownership/action")
+        validated += 1
+    return validated
 
 
 def recommendations(root):
@@ -645,7 +731,7 @@ def report(entries):
 def main():
     global ROOT
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["preflight", "report", "get", "decision", "recommendations", "candidate"], nargs="?", default="preflight")
+    parser.add_argument("command", choices=["preflight", "report", "get", "decision", "recommendations", "candidate", "validate-plan"], nargs="?", default="preflight")
     parser.add_argument("--source", type=Path, default=ROOT)
     parser.add_argument("--sections", default="core,languages,cloud,ai")
     parser.add_argument("--plan", type=Path)
@@ -662,6 +748,10 @@ def main():
     args = parser.parse_args()
     ROOT = args.source.resolve()
     software.ROOT = ROOT
+    if args.command == "validate-plan":
+        data = json.loads(args.plan.read_text())
+        print(validate_plan_decisions(data))
+        return
     if args.command == "decision":
         data = json.loads(args.plan.read_text())
         entry = data.get("tools", {}).get(args.tool, {})

@@ -102,6 +102,7 @@ _retire_managed_npm_package() {
 manager_is_current() {
   local binary="$1" version="$2" active current="$MANAGER_VERSION"
   active="$(command -v "$binary" || true)"
+  decision_blocks_mutation "$binary" "$(tool_id_for_binary "$binary")" "$version" "$active" && return 0
   [[ -n "$active" ]] || return 1
   if [[ -z "$current" || ! -e "$MANAGER_BINS/$binary" || ! "$active" -ef "$MANAGER_BINS/$binary" ]]; then
     current="$(timeout 5 "$binary" --version 2>/dev/null || true)"

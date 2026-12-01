@@ -14,6 +14,13 @@ Legacy plans without decisions use those guards, not inferred ownership. Doctor
 checks decision consistency and resume retains immutable-input validation.
 Other backends are intentionally not migrated by this scoped change.
 
+Follow-up (2026-12-01): completed schema-1 `decision` migration across all
+runtime, GitHub release, APT, npm, uv, rustup, and fzf installers as well as
+`doctor.sh --acceptance` via `install-policy.py validate-plan`. Release asset
+templates and architecture tokens are unified in `packages.meta.yaml` behind
+`package_release_field`, and section shells share one batched metadata/run-plan
+cache without weakening live mutation/digest guards.
+
 The observable orchestrator and Chezmoi deployment split remain appropriate.
 Repeated manifest readers, release mappings, test lists, and E2E job bodies
 made changes harder to verify. Successful installation passes did not prove

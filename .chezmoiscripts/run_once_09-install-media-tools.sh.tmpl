@@ -25,25 +25,18 @@ require_sudo
 apt_install cava mpd
 
 RMPC_VERSION="$(package_version media rmpc 0.11.0)"
-case "$(get_arch)" in
-  amd64)
-    RMPC_TARGET=x86_64-unknown-linux-gnu
-    ;;
-  arm64)
-    RMPC_TARGET=aarch64-unknown-linux-gnu
-    ;;
-esac
-RMPC_SHA="$(package_metadata media rmpc "sha256_$(get_arch)")"
+RMPC_ARCH="$(get_arch)"
+RMPC_SHA="$(package_metadata media rmpc "sha256_$RMPC_ARCH")"
 if runtime_is_current rmpc "$RMPC_VERSION" "$(observe_version rmpc --version || true)"; then
   log_skip "rmpc is current or preserved"
 else
   tmpdir="$(mktemp -d)"
-  asset="rmpc-v${RMPC_VERSION}-${RMPC_TARGET}.tar.gz"
-  download_verified \
-    "https://github.com/mierak/rmpc/releases/download/v${RMPC_VERSION}/$asset" \
-    "$tmpdir/$asset" "sha256:$RMPC_SHA" "$asset"
+  RMPC_REPO="$(package_release_field media rmpc "$RMPC_VERSION" "$RMPC_ARCH" repo)"
+  asset="$(package_release_field media rmpc "$RMPC_VERSION" "$RMPC_ARCH" asset)"
+  url="$(package_release_field media rmpc "$RMPC_VERSION" "$RMPC_ARCH" url)"
+  download_verified "$url" "$tmpdir/$asset" "sha256:$RMPC_SHA" "$asset"
   tar -xzf "$tmpdir/$asset" -C "$tmpdir"
-  install_managed_binary "$tmpdir/rmpc" rmpc "$RMPC_VERSION" github:mierak/rmpc
+  install_managed_binary "$tmpdir/rmpc" rmpc "$RMPC_VERSION" "github:$RMPC_REPO"
   rm -rf "$tmpdir"
   ((_INSTALLED++)) || true
   log_success "rmpc $RMPC_VERSION installed"

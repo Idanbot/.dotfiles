@@ -77,31 +77,23 @@ fi
 OPENCODE_VERSION="$(package_version ai_tools opencode 1.17.18)"
 npm_install_global opencode-ai "$OPENCODE_VERSION" opencode opencode-ai
 
+ARCH="$(get_arch)"
 OMP_VERSION="$(package_version ai_tools omp 18.0.5)"
-case "$(get_arch)" in
-  amd64)
-    OMP_ASSET=omp-linux-x64
-    ;;
-  arm64)
-    OMP_ASSET=omp-linux-arm64
-    ;;
-esac
-OMP_SHA256="$(package_metadata ai_tools omp "sha256_$(get_arch)")"
-install_github_binary omp can1357/oh-my-pi "v$OMP_VERSION" "$OMP_ASSET" omp \
+OMP_REPO="$(package_release_field ai_tools omp "$OMP_VERSION" "$ARCH" repo)"
+OMP_TAG="$(package_release_field ai_tools omp "$OMP_VERSION" "$ARCH" tag)"
+OMP_ASSET="$(package_release_field ai_tools omp "$OMP_VERSION" "$ARCH" asset)"
+OMP_SHA256="$(package_metadata ai_tools omp "sha256_$ARCH")"
+install_github_binary omp "$OMP_REPO" "$OMP_TAG" "$OMP_ASSET" omp \
   "sha256:$OMP_SHA256" 'omp --version'
 
 BUN_VERSION="$(package_version ai_tools bun 1.4.0)"
-case "$(get_arch)" in
-  amd64)
-    BUN_ARCH=x64-baseline
-    ;;
-  arm64)
-    BUN_ARCH=aarch64
-    ;;
-esac
-BUN_SHA256="$(package_metadata ai_tools bun "sha256_$(get_arch)")"
-install_github_archive bun oven-sh/bun "bun-v$BUN_VERSION" \
-  "bun-linux-$BUN_ARCH.zip" "bun-linux-$BUN_ARCH/bun" \
+BUN_REPO="$(package_release_field ai_tools bun "$BUN_VERSION" "$ARCH" repo)"
+BUN_TAG="$(package_release_field ai_tools bun "$BUN_VERSION" "$ARCH" tag)"
+BUN_ARCH="$(package_release_field ai_tools bun "$BUN_VERSION" "$ARCH" arch)"
+BUN_ASSET="$(package_release_field ai_tools bun "$BUN_VERSION" "$ARCH" asset)"
+BUN_SHA256="$(package_metadata ai_tools bun "sha256_$ARCH")"
+install_github_archive bun "$BUN_REPO" "$BUN_TAG" \
+  "$BUN_ASSET" "bun-linux-$BUN_ARCH/bun" \
   "sha256:$BUN_SHA256" 'bun --version'
 
 GRAPHIFY_VERSION="$(package_version ai_tools graphify 0.9.38)"
@@ -109,9 +101,11 @@ install_uv_tool graphify graphifyy "$GRAPHIFY_VERSION" 3.13
 
 RTK_VERSION="$(package_version ai_tools rtk 0.45.0)"
 RTK_ARCH="$(get_arch)"
+RTK_REPO="$(package_release_field ai_tools rtk "$RTK_VERSION" "$RTK_ARCH" repo)"
+RTK_TAG="$(package_release_field ai_tools rtk "$RTK_VERSION" "$RTK_ARCH" tag)"
 RTK_ASSET="$(package_release_field ai_tools rtk "$RTK_VERSION" "$RTK_ARCH" asset)"
 RTK_SHA256="$(package_metadata ai_tools rtk "sha256_$RTK_ARCH")"
-install_github_archive rtk rtk-ai/rtk "v$RTK_VERSION" "$RTK_ASSET" rtk \
+install_github_archive rtk "$RTK_REPO" "$RTK_TAG" "$RTK_ASSET" rtk \
   "sha256:$RTK_SHA256" 'rtk --version'
 
 # RTK is installed as an opt-in optimizer. Agent hooks remain untouched until

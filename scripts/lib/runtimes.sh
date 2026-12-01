@@ -394,29 +394,9 @@ preserve_existing_release_binary() {
 
 runtime_is_current() {
   local binary="$1" target="$2" current="$3"
-  local decision_id="" decision reason
-  case "$binary" in
-    git-credential-manager) decision_id=system.git_credential_manager ;;
-    nvim) decision_id=editor.neovim ;;
-  esac
-  if [[ -n "${DOTFILES_VERSION_PLAN:-}" && -n "$decision_id" ]]; then
-    decision="$(/usr/bin/python3 "$DOTFILES_SOURCE_DIR/scripts/install-policy.py" decision \
-      --plan "$DOTFILES_VERSION_PLAN" --tool "$decision_id" --target "$target" \
-      --active-path "$(command -v "$binary" || true)")" || decision=preserve-stale
-    IFS=$'\t' read -r decision reason <<<"$decision"
-    case "$decision" in
-      noop)
-        log_skip "$binary: run-plan no-op; keeping the active installation"
-        return 0
-        ;;
-      preserve | preserve-stale)
-        [[ "$decision" != preserve-stale ]] || reason='run-plan inputs changed; start a new run to review them'
-        log_warn "Preserving $binary: $reason"
-        ((_PRESERVED++)) || true
-        return 0
-        ;;
-    esac
-  fi
+  local decision_id=""
+  decision_id="$(tool_id_for_binary "$binary")"
+  decision_blocks_mutation "$binary" "$decision_id" "$target" && return 0
   if command_exists "$binary" && [[ -z "$(extract_version "$current" || true)" ]]; then
     if binary_replacement_requested "$binary" && replacement_supported "$binary" 2>/dev/null && runtime_activation_ready "$binary"; then
       return 1
@@ -470,9 +450,12 @@ observe_version() (
 
 install_github_archive() {
   local binary="$1" repo="$2" requested_version="$3" asset_template="$4" member="$5" checksum_template="$6"
-  local version_command="${7:-$binary --version}" tag arch asset checksum_url tmpdir archive current
+  local version_command="${7:-$binary --version}" tag target_version arch asset checksum_url tmpdir archive current
 
   tag="$(resolve_tool_version "$repo" "$requested_version")"
+  target_version="${tag#bun-}"
+  target_version="${target_version#v}"
+  decision_blocks_mutation "$binary" "$(tool_id_for_binary "$binary")" "$target_version" && return 0
   local -a probe
   read -r -a probe <<<"$version_command"
   current="$(observe_version "${probe[@]}" || true)"
@@ -513,9 +496,12 @@ install_github_archive() {
 
 install_github_binary() {
   local binary="$1" repo="$2" requested_version="$3" asset_template="$4" output_name="$5" checksum_template="$6"
-  local version_command="${7:-$binary --version}" tag arch asset checksum_url tmpdir dest current
+  local version_command="${7:-$binary --version}" tag target_version arch asset checksum_url tmpdir dest current
 
   tag="$(resolve_tool_version "$repo" "$requested_version")"
+  target_version="${tag#bun-}"
+  target_version="${target_version#v}"
+  decision_blocks_mutation "$binary" "$(tool_id_for_binary "$binary")" "$target_version" && return 0
   local -a probe
   read -r -a probe <<<"$version_command"
   current="$(observe_version "${probe[@]}" || true)"
@@ -622,6 +608,7 @@ npm_install_global() {
 _npm_install_global() {
   local package="$1" version="$2" binary="$3" allow_scripts="${4:-}"
   activate_node_paths
+  decision_blocks_mutation "$binary" "$(tool_id_for_binary "$binary")" "$version" "$(command -v "$binary" 2>/dev/null || true)" && return 0
   if ! manager_scope npm "$package" "$binary"; then
     manager_preserved "$binary" npm 'package scope or command bindings could not be verified'
     return 0

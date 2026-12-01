@@ -180,4 +180,168 @@ done
   [[ "$(command -v kubectl)" == "$HOME/external/bin/kubectl" ]]
   [[ ! -e "$HOME/.local/bin/kubectl" && ! -e "$DOTFILES_STATE_DIR/installed.tsv" ]]
 )
+
+# Schema-1 decisions must govern every backend, not only GCM and Neovim.
+(
+  export HOME="$temporary/all-backends" DOTFILES_STATE_DIR="$temporary/all-backends-state"
+  export DOTFILES_VERSION_PLAN="$temporary/all-backends-plan.json"
+  mkdir -p "$HOME/.local/bin" "$HOME/.cargo/bin" "$HOME/.local/kitty.app/bin" "$HOME/.fzf/bin"
+  export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$HOME/.fzf/bin:$PATH"
+  source "$ROOT/scripts/lib.sh"
+  source "$ROOT/scripts/install-uv-tool.sh"
+
+  for cmd in kubectl go node rustc cargo rmpc cloudflared aws eza gh sops bun claude graphify az kitty fzf; do
+    case "$cmd" in
+      kitty) target_path="$HOME/.local/kitty.app/bin/kitty" ;;
+      fzf) target_path="$HOME/.fzf/bin/fzf" ;;
+      *) target_path="$HOME/.local/bin/$cmd" ;;
+    esac
+    printf '#!/bin/sh\necho 0.0.1\n' >"$target_path"
+    chmod +x "$target_path"
+  done
+  ln -s "$HOME/.local/kitty.app/bin/kitty" "$HOME/.local/bin/kitty"
+
+  build_plan() {
+    local op="$1" entry_target="$2" decision_target="$3" path_override="${4:-}"
+    /usr/bin/python3 - "$DOTFILES_VERSION_PLAN" "$HOME" "$op" "$entry_target" "$decision_target" "$path_override" <<'PY'
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+
+out, home, op, entry_target, decision_target, override = sys.argv[1:]
+mapping = {
+    "cloud.kubectl": f"{home}/.local/bin/kubectl",
+    "languages.go": f"{home}/.local/bin/go",
+    "languages.node": f"{home}/.local/bin/node",
+    "languages.rust": f"{home}/.local/bin/rustc",
+    "media.rmpc": f"{home}/.local/bin/rmpc",
+    "cloud.cloudflared": f"{home}/.local/bin/cloudflared",
+    "cloud.aws_cli": f"{home}/.local/bin/aws",
+    "core.eza": f"{home}/.local/bin/eza",
+    "core.github_cli": f"{home}/.local/bin/gh",
+    "core.sops": f"{home}/.local/bin/sops",
+    "ai_tools.bun": f"{home}/.local/bin/bun",
+    "ai_tools.claude_cli": f"{home}/.local/bin/claude",
+    "ai_tools.graphify": f"{home}/.local/bin/graphify",
+    "cloud.azure_cli": f"{home}/.local/bin/az",
+    "terminal.kitty": f"{home}/.local/bin/kitty",
+    "core.fzf": f"{home}/.fzf/bin/fzf",
+}
+tools = {}
+for ident, path in mapping.items():
+    tools[ident] = {
+        "target": entry_target,
+        "decision": {
+            "schema": 1,
+            "operation": op,
+            "target": decision_target,
+            "reason": f"fixture {op} policy",
+            "evidence": {"path": override or path},
+        },
+    }
+out_path = Path(out)
+fd, tmp = tempfile.mkstemp(dir=out_path.parent)
+with os.fdopen(fd, "w") as handle:
+    json.dump({"schema": 1, "tools": tools}, handle)
+os.replace(tmp, out_path)
+PY
+  }
+
+  download_verified() {
+    printf 'unexpected download_verified: %s\n' "$*" >&2
+    return 99
+  }
+  npm() {
+    printf 'unexpected npm call: %s\n' "$*" >&2
+    return 99
+  }
+  run_manager() {
+    printf 'unexpected run_manager call: %s\n' "$*" >&2
+    return 99
+  }
+  uv() {
+    case "$*" in
+      'tool dir')
+        printf '%s\n' "$HOME/.local/share/uv/tools"
+        return
+        ;;
+      'tool dir --bin')
+        printf '%s\n' "$HOME/.local/bin"
+        return
+        ;;
+    esac
+    printf 'unexpected uv call: %s\n' "$*" >&2
+    return 99
+  }
+  apt-cache() {
+    printf 'unexpected apt-cache call: %s\n' "$*" >&2
+    return 99
+  }
+  sudo() {
+    printf 'unexpected sudo call: %s\n' "$*" >&2
+    return 99
+  }
+
+  awk '/^# fzf source/ { block=1 } /^apt_install fd-find/ { exit } block' \
+    "$ROOT/.chezmoiscripts/run_once_before_03-install-terminal-tools.sh.tmpl" >"$temporary/fzf.sh"
+  awk '/^RUST_CHANNEL=/ { block=1 } /^NODE_VERSION=/ { exit } block' \
+    "$ROOT/.chezmoiscripts/run_once_04-install-languages.sh.tmpl" >"$temporary/rust.sh"
+  rust_mutation_blocker() {
+    printf 'unexpected rust_mutation_blocker after decision veto\n' >&2
+    return 99
+  }
+
+  for scenario in preserve noop stale-target stale-path; do
+    op="preserve"
+    entry_target="99.0.0"
+    decision_target="99.0.0"
+    override=""
+    expected_msg="fixture preserve policy"
+    case "$scenario" in
+      preserve)
+        op="preserve"
+        expected_msg="fixture preserve policy"
+        ;;
+      noop)
+        op="noop"
+        expected_msg="run-plan no-op"
+        ;;
+      stale-target)
+        op="update"
+        decision_target="98.0.0"
+        expected_msg="run-plan inputs changed"
+        ;;
+      stale-path)
+        op="update"
+        override="/changed/fixture/bin"
+        expected_msg="run-plan inputs changed"
+        ;;
+    esac
+    build_plan "$op" "$entry_target" "$decision_target" "$override"
+
+    for runtime in kubectl go node rmpc cloudflared aws; do
+      runtime_is_current "$runtime" 99.0.0 0.0.1 >"$temporary/$scenario-$runtime.log" 2>&1
+    done
+    install_github_archive eza eza-community/eza v99.0.0 asset ./eza fixture 'echo 0.0.1' >"$temporary/$scenario-eza.log" 2>&1
+    install_github_archive gh cli/cli v99.0.0 asset gh fixture 'echo 0.0.1' >"$temporary/$scenario-gh.log" 2>&1
+    install_github_binary sops getsops/sops v99.0.0 asset sops fixture 'echo 0.0.1' >"$temporary/$scenario-sops.log" 2>&1
+    install_github_archive bun oven-sh/bun bun-v99.0.0 asset bun fixture 'echo 0.0.1' >"$temporary/$scenario-bun.log" 2>&1
+    npm_install_global '@anthropic-ai/claude-code' 99.0.0 claude >"$temporary/$scenario-claude.log" 2>&1
+    install_uv_tool graphify graphifyy 99.0.0 >"$temporary/$scenario-graphify.log" 2>&1
+    install_policy_apt az azure-cli cloud.azure_cli 0.0.1 >"$temporary/$scenario-az.log" 2>&1
+    source "$temporary/fzf.sh" >"$temporary/$scenario-fzf.log" 2>&1
+    source "$temporary/rust.sh" >"$temporary/$scenario-rust.log" 2>&1
+    DOTFILES_SOURCE_DIR="$ROOT" bash "$ROOT/scripts/install-kitty.sh" >"$temporary/$scenario-kitty.log" 2>&1
+
+    for tool in kubectl go node rmpc cloudflared aws eza gh sops bun claude graphify az fzf rust kitty; do
+      grep -Fq "$expected_msg" "$temporary/$scenario-$tool.log" || {
+        printf 'Missing %s in %s-%s.log:\n' "$expected_msg" "$scenario" "$tool" >&2
+        cat "$temporary/$scenario-$tool.log" >&2
+        exit 1
+      }
+    done
+  done
+)
 printf 'Actual-section external, modified, and unverifiable preservation passed\n'

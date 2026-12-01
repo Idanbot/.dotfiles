@@ -93,8 +93,10 @@ for binary in go gofmt rustc cargo node npm npx java javac tsc uv uvx; do
   [[ "$("$HOME/.local/bin/$binary" --version)" == 0.0.1 ]]
   [[ "$(command -v "$binary")" == "$HOME/external/bin/$binary" ]]
 done
-runtime_is_current node 26.11.1 'v99.99.99' >"$temporary/newer.log"
+DOTFILES_VERSION_PLAN='' runtime_is_current node 26.11.1 'v99.99.99' >"$temporary/newer.log"
 grep -Fq 'newer than repository' "$temporary/newer.log"
+runtime_is_current node 26.11.1 'v99.99.99' >"$temporary/stale.log"
+grep -Fq 'run-plan inputs changed' "$temporary/stale.log"
 
 # Failed probes are not permission to overwrite a runtime, even an owned one.
 printf '#!/bin/sh\nexit 37\n' >"$HOME/.local/bin/unknown-runtime"
@@ -105,7 +107,7 @@ if DOTFILES_REPLACE_BINARIES=unknown-runtime runtime_is_current unknown-runtime 
   printf 'Explicit named unknown-version replacement was ignored\n' >&2
   exit 1
 fi
-DOTFILES_REPLACE_BINARIES=node runtime_is_current node 1.0.0 99.99.99
+DOTFILES_VERSION_PLAN='' DOTFILES_REPLACE_BINARIES=node runtime_is_current node 1.0.0 99.99.99
 
 # An older external executable elsewhere on PATH must not be shadowed.
 printf '#!/bin/sh\necho 1.0.0\n' >"$HOME/external/bin/helm"

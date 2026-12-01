@@ -28,13 +28,41 @@ done
 
 if PYTHONPATH="$DOTFILES_DIR/scripts${PYTHONPATH:+:$PYTHONPATH}" /usr/bin/python3 - "$DOTFILES_DIR" <<'PYTEST'; then
 import sys
-from dotfiles.metadata import load_repository
+from dotfiles.metadata import load_repository, release_fields
 
-load_repository(sys.argv[1])
+versions, metadata = load_repository(sys.argv[1])
+font = versions.get("fonts", {}).get("nerd_font", "FiraMono")
+checked = 0
+for section, tools in metadata.items():
+    for name, meta in tools.items():
+        if not (meta.get("asset_template") or meta.get("asset_template_amd64")):
+            continue
+        checked += 1
+        version = versions[section][name]
+        for arch in ("amd64", "arm64"):
+            fields = release_fields(meta, version, arch, font=font)
+            assert fields["repo"] and fields["tag"] and fields["asset"], (section, name, arch, fields)
+            assert fields["url"].startswith(f"https://github.com/{fields['repo']}/releases/download/"), fields
+            if meta.get("integrity") == "upstream-checksum":
+                assert "checksum" in fields and fields["checksum"].startswith("https://github.com/"), (section, name, arch)
+assert checked >= 20, checked
+rmpc_arm = release_fields(metadata["media"]["rmpc"], versions["media"]["rmpc"], "arm64")
+assert rmpc_arm["arch"] == "aarch64" and "aarch64-unknown-linux-gnu.tar.gz" in rmpc_arm["asset"], rmpc_arm
 PYTEST
-  pass "all packages have source, owner, and integrity metadata"
+  pass "all packages have source, owner, integrity, and release metadata"
 else
-  fail "some packages are missing source metadata"
+  fail "some packages are missing source or release metadata"
+fi
+
+if grep -rnE 'RELEASE_ARCH=aarch64|KUBECTX_ARCH=|S5CMD_ARCH=|AST_GREP_ARCH=|GITLEAKS_ARCH=|OMP_ASSET=omp-linux-|BUN_ARCH=(x64-baseline|aarch64)|RMPC_TARGET=(x86_64|aarch64)|NVIM_ARCH=|GCM_ARCH=|ATUIN_TARGET=(x86_64|aarch64)|UV_TARGET=(x86_64|aarch64)' \
+  "$DOTFILES_DIR/.chezmoiscripts" \
+  "$DOTFILES_DIR/scripts/install-kitty.sh" \
+  "$DOTFILES_DIR/scripts/install-chezmoi.sh" \
+  "$DOTFILES_DIR/scripts/python-installer.sh" \
+  "$DOTFILES_DIR/tests/test-github-release-tools.sh" >/dev/null 2>&1; then
+  fail "duplicate hardcoded release architecture mappings remain outside packages.meta.yaml"
+else
+  pass "GitHub release scripts use unified metadata without duplicate arch maps"
 fi
 
 tmp_lock=$(mktemp)

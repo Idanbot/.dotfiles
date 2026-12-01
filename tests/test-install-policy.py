@@ -64,19 +64,95 @@ class PolicyTests(unittest.TestCase):
         self.assertNotIn("context-mode", commands)
 
     def test_backend_decision_is_structured_and_keeps_evidence(self):
-        for ident, backend in [("system.git_credential_manager", "dpkg"), ("editor.neovim", "archive")]:
+        cases = [
+            ("system.git_credential_manager", {"source": "github", "owner": "dpkg", "integrity": "pinned-sha256", "sha256_amd64": "a" * 64}, "dpkg"),
+            ("cloud.cloudflared", {"source": "github", "owner": "vendor-installer", "integrity": "pinned-sha256"}, "dpkg"),
+            ("editor.neovim", {"source": "github", "owner": "dotfiles-runtime", "integrity": "pinned-sha256", "sha256_amd64": "a" * 64}, "archive"),
+            ("terminal.kitty", {"source": "github", "owner": "dotfiles-binary", "integrity": "pinned-sha256"}, "archive"),
+            ("core.github_cli", {"source": "github", "owner": "dotfiles-binary", "integrity": "pinned-sha256"}, "binary"),
+            ("cloud.azure_cli", {"source": "apt_repo", "owner": "apt", "integrity": "apt-signature"}, "apt"),
+            ("ai_tools.claude_cli", {"source": "npm", "owner": "npm", "integrity": "npm-registry"}, "npm"),
+            ("ai_tools.graphify", {"source": "pypi", "owner": "uv", "integrity": "pypi"}, "uv"),
+            ("languages.rust", {"source": "rustup", "owner": "rustup", "integrity": "upstream-checksum"}, "rustup"),
+            ("terminal.tmuxp", {"source": "uvx", "owner": "ephemeral", "integrity": "pypi"}, "uvx"),
+            ("cloud.aws_cli", {"source": "direct", "owner": "vendor-installer", "integrity": "pinned-sha256"}, "vendor"),
+            ("core.fzf", {"source": "external", "owner": "chezmoi-external", "integrity": "pinned-sha256"}, "external"),
+        ]
+        for ident, meta, backend in cases:
             for ownership, action, operation in [("missing", "install", "install"),
                     ("verified-dotfiles", "update verified executable", "update"),
                     ("unchanged", "skip; preserve equal/newer version", "noop"),
                     ("unowned", "skip; preserve existing", "preserve"),
                     ("distro", "preserve distro package", "preserve")]:
                 entry = {**self.entry(ident), "ownership": ownership, "action": action}
-                decision = policy.backend_decision(entry, {"integrity": "pinned-sha256", "sha256_amd64": "a" * 64})
+                decision = policy.backend_decision(entry, meta)
                 self.assertEqual(decision["operation"], operation)
                 self.assertEqual(decision["backend"], backend)
                 self.assertEqual(decision["target"], entry["target"])
                 self.assertEqual(decision["evidence"]["ownership"], ownership)
-                self.assertEqual(decision["integrity"]["sha256_amd64"], "a" * 64)
+
+    def test_validate_plan_decisions_contract(self):
+        plan = {
+            "schema": 1,
+            "tools": {
+                "core.github_cli": {
+                    "id": "core.github_cli",
+                    "target": "2.103.3",
+                    "action": "install",
+                    "ownership": "missing",
+                    "path": None,
+                    "current": "",
+                },
+                "cloud.azure_cli": {
+                    "id": "cloud.azure_cli",
+                    "target": "2.70.0",
+                    "action": "update via signed APT repository",
+                    "ownership": "apt",
+                    "path": "/usr/bin/az",
+                    "current": "2.60.0",
+                },
+                "ai_tools.claude_cli": {
+                    "id": "ai_tools.claude_cli",
+                    "target": "2.1.319",
+                    "action": "skip; preserve equal/newer version",
+                    "ownership": "unchanged",
+                    "path": "/mock/claude",
+                    "current": "2.1.319",
+                },
+            },
+        }
+        metas = {
+            "core.github_cli": {"source": "github", "owner": "dotfiles-binary", "integrity": "pinned-sha256"},
+            "cloud.azure_cli": {"source": "apt_repo", "owner": "apt", "integrity": "apt-signature"},
+            "ai_tools.claude_cli": {"source": "npm", "owner": "npm", "integrity": "npm-registry"},
+        }
+        for ident, entry in plan["tools"].items():
+            entry["decision"] = policy.backend_decision(entry, metas[ident])
+        self.assertEqual(policy.validate_plan_decisions(plan), 3)
+        plan_file = self.home / "valid-plan.json"
+        policy.atomic_json(plan_file, plan)
+        with patch.object(sys, "argv", ["policy", "validate-plan", "--plan", str(plan_file)]), \
+                contextlib.redirect_stdout(io.StringIO()) as output:
+            policy.main()
+        self.assertEqual(output.getvalue(), "3\n")
+
+        self.assertEqual(policy.validate_plan_decisions({"tools": {"core.github_cli": {"target": "2.0.0"}}}), 0)
+
+        bad_mutations = [
+            lambda d: d["tools"]["core.github_cli"].pop("decision"),
+            lambda d: d["tools"]["core.github_cli"]["decision"].update(operation="bogus"),
+            lambda d: d["tools"]["cloud.azure_cli"]["decision"].update(backend=""),
+            lambda d: d["tools"]["cloud.azure_cli"]["decision"].update(target="9.9.9"),
+            lambda d: d["tools"]["cloud.azure_cli"]["decision"].update(reason="changed"),
+            lambda d: d["tools"]["ai_tools.claude_cli"]["decision"].pop("integrity"),
+            lambda d: d["tools"]["ai_tools.claude_cli"]["decision"]["evidence"].update(path="/other"),
+            lambda d: d["tools"]["core.github_cli"]["decision"].update(operation="update"),
+        ]
+        for mutate in bad_mutations:
+            broken = json.loads(json.dumps(plan))
+            mutate(broken)
+            with self.assertRaises(ValueError):
+                policy.validate_plan_decisions(broken)
 
     def test_vendor_schemes_allow_sdk_and_calendar_rollover(self):
         for ident, old, new in [("cloud.gcloud", "583.0.0", "591.0.0"),

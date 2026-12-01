@@ -10,6 +10,7 @@ require_sudo
 if ! dpkg_package_installed libatomic1; then apt_update; fi
 apt_install libatomic1
 ARCH="$(get_arch)"
+NPM_PREFLIGHT_PATH="$(command -v npm 2>/dev/null || true)"
 
 GO_VERSION="$(package_version languages go 1.26.5)"
 GO_ROOT="$HOME/.local/share/dotfiles/tools/go/$GO_VERSION"
@@ -41,7 +42,9 @@ fi
 
 RUST_CHANNEL="$(package_version languages rust 1.97.1)"
 RUST_CURRENT="$(RUSTUP_AUTO_INSTALL=0 observe_version rustc --version || true)"
-if version_ge "$RUST_CURRENT" "$RUST_CHANNEL"; then
+if decision_blocks_mutation rustc languages.rust "$RUST_CHANNEL"; then
+  :
+elif version_ge "$RUST_CURRENT" "$RUST_CHANNEL"; then
   log_skip "Keeping Rust $(extract_version "$RUST_CURRENT") and its default unchanged (repository: $RUST_CHANNEL)"
 else
   rust_blocker="$(rust_mutation_blocker "$RUST_CHANNEL" "$RUST_CURRENT")" ||
@@ -159,7 +162,9 @@ fi
 NPM_VERSION="$(package_version languages npm 12.0.1)"
 NPM_CURRENT="$(observe_version npm --version || true)"
 [[ -n "$NPM_CURRENT" ]] || NPM_CURRENT="$(bounded_probe "$NODE_ROOT/bin/npm" --version 2>/dev/null || true)"
-if ! version_ge "$NPM_CURRENT" "$NPM_VERSION"; then
+if decision_blocks_mutation npm languages.npm "$NPM_VERSION" "${NPM_PREFLIGHT_PATH:-$(command -v npm 2>/dev/null || true)}"; then
+  :
+elif ! version_ge "$NPM_CURRENT" "$NPM_VERSION"; then
   if ! target_is_owned "$NODE_ROOT"; then
     log_warn "Preserving externally managed Node.js/npm; npm ${NPM_CURRENT:-unknown} update to $NPM_VERSION skipped"
   else
@@ -195,19 +200,16 @@ UV_VERSION="$(package_version languages uv 0.11.28)"
 if runtime_is_current uv "$UV_VERSION" "$(observe_version uv --version || true)"; then
   :
 else
-  case "$ARCH" in
-    amd64) UV_TARGET=x86_64-unknown-linux-gnu ;;
-    arm64) UV_TARGET=aarch64-unknown-linux-gnu ;;
-  esac
+  UV_REPO="$(package_release_field languages uv "$UV_VERSION" "$ARCH" repo)"
+  UV_URL="$(package_release_field languages uv "$UV_VERSION" "$ARCH" url)"
+  UV_CHECKSUM="$(package_release_field languages uv "$UV_VERSION" "$ARCH" checksum)"
   tmpdir="$(mktemp -d)"
-  asset="uv-${UV_TARGET}.tar.gz"
+  asset="$(package_release_field languages uv "$UV_VERSION" "$ARCH" asset)"
   log_info "Installing uv $UV_VERSION"
-  download_verified \
-    "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/$asset" "$tmpdir/$asset" \
-    "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/$asset.sha256" "$asset"
+  download_verified "$UV_URL" "$tmpdir/$asset" "$UV_CHECKSUM" "$asset"
   tar -xzf "$tmpdir/$asset" -C "$tmpdir"
-  install_managed_binary "$tmpdir/uv-${UV_TARGET}/uv" uv "$UV_VERSION" github:astral-sh/uv
-  install_managed_binary "$tmpdir/uv-${UV_TARGET}/uvx" uvx "$UV_VERSION" github:astral-sh/uv
+  install_managed_binary "$tmpdir/${asset%.tar.gz}/uv" uv "$UV_VERSION" "github:$UV_REPO"
+  install_managed_binary "$tmpdir/${asset%.tar.gz}/uvx" uvx "$UV_VERSION" "github:$UV_REPO"
   rm -rf "$tmpdir"
   ((_INSTALLED++)) || true
   log_success "uv $UV_VERSION installed"
@@ -216,7 +218,10 @@ export PATH="$HOME/.local/bin:$PATH"
 
 PYTHON_VERSION="$(package_version languages python 3.14.6)"
 PYTHON_CURRENT="$(observe_version python3 --version || true)"
-if is_installed python3 && version_ge "$PYTHON_CURRENT" "$PYTHON_VERSION"; then
+PYTHON_ACTIVE_PATH="$(command -v python3 2>/dev/null || command -v python 2>/dev/null || true)"
+if decision_blocks_mutation python3 languages.python "$PYTHON_VERSION" "$PYTHON_ACTIVE_PATH"; then
+  :
+elif is_installed python3 && version_ge "$PYTHON_CURRENT" "$PYTHON_VERSION"; then
   log_skip "Python $(extract_version "$PYTHON_CURRENT") is at or above repository $PYTHON_VERSION; preserving system/project Python"
 elif uv python find "$PYTHON_VERSION" >/dev/null 2>&1; then
   log_skip "Python $PYTHON_VERSION already installed"

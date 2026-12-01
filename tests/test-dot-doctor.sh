@@ -266,4 +266,82 @@ PY
 done
 [[ "$selection_failures" == 0 && "$startup_failures" == 0 ]]
 
+# Doctor must validate schema-1 decisions across all supported backends, not only gcm/nvim.
+PLAN_FILE="$TMP_ROOT/multi-backend-plan.json"
+/usr/bin/python3 - "$PLAN_FILE" <<'PY'
+import json
+import sys
+
+tools = {
+    "core.github_cli": ("binary", "2.103.3", "install", "missing", None, "", "install"),
+    "cloud.kubectl": ("binary", "1.37.2", "update verified", "verified-dotfiles", "/mock/kubectl", "1.37.1", "update"),
+    "cloud.azure_cli": ("apt", "distro", "update via signed APT", "apt", "/usr/bin/az", "2.60.0", "update"),
+    "languages.go": ("archive", "1.27.3", "skip; preserve equal/newer", "unchanged", "/mock/go", "1.27.3", "noop"),
+    "ai_tools.claude_cli": ("npm", "2.1.319", "skip; preserve unowned", "unowned", "/mock/claude", "2.1.0", "preserve"),
+    "ai_tools.graphify": ("uv", "0.9.104", "install", "missing", None, "", "install"),
+    "editor.neovim": ("archive", "0.12.6", "skip; preserve equal/newer", "unchanged", "/mock/nvim", "0.12.6", "noop"),
+    "system.git_credential_manager": ("dpkg", "3.0.2", "preserve distro", "distro", "/usr/bin/git-credential-manager", "3.0.0", "preserve"),
+}
+payload = {"schema": 1, "tools": {}}
+for ident, (backend, target, action, ownership, path, current, op) in tools.items():
+    payload["tools"][ident] = {
+        "id": ident,
+        "target": target,
+        "action": action,
+        "ownership": ownership,
+        "path": path,
+        "current": current,
+        "decision": {
+            "schema": 1,
+            "operation": op,
+            "reason": action,
+            "backend": backend,
+            "target": target,
+            "integrity": "pinned-sha256",
+            "evidence": {"ownership": ownership, "path": path, "version": current},
+        },
+    }
+with open(sys.argv[1], "w") as handle:
+    json.dump(payload, handle)
+PY
+valid_plan_json="$(
+  DOTFILES_VERSION_PLAN="$PLAN_FILE" \
+    "$DOTFILES_SOURCE_DIR/scripts/doctor.sh" --sections detect --quick --json
+)"
+/usr/bin/python3 - "$valid_plan_json" <<'PY'
+import json
+import sys
+
+report = json.loads(sys.argv[1])
+assert report["healthy"] is True, report
+assert any(
+    item["name"] == "install-decisions"
+    and item["state"] == "pass"
+    and "8 tools" in item["detail"]
+    for item in report["results"]
+), report
+PY
+for mutation in \
+  '.tools["cloud.kubectl"].decision.target = "9.9.9"' \
+  'del(.tools["ai_tools.claude_cli"].decision)' \
+  '.tools["cloud.azure_cli"].decision.operation = "bogus"' \
+  '.tools["languages.go"].decision.evidence.path = "/other/go"'; do
+  jq "$mutation" "$PLAN_FILE" >"$TMP_ROOT/bad-plan.json"
+  bad_json="$(
+    DOTFILES_VERSION_PLAN="$TMP_ROOT/bad-plan.json" \
+      "$DOTFILES_SOURCE_DIR/scripts/doctor.sh" --sections detect --quick --json || true
+  )"
+  /usr/bin/python3 - "$bad_json" "$mutation" <<'PY'
+import json
+import sys
+
+report = json.loads(sys.argv[1])
+assert report["healthy"] is False, (sys.argv[2], report)
+assert any(
+    item["name"] == "install-decisions" and item["state"] == "fail"
+    for item in report["results"]
+), (sys.argv[2], report)
+PY
+done
+
 printf 'Dot doctor source recovery test passed\n'

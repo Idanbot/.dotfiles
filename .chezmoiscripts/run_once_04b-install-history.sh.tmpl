@@ -8,16 +8,15 @@ source "$DOTFILES_SOURCE_DIR/scripts/lib.sh"
 log_step "Installing Optional History Tooling"
 
 ATUIN_VERSION="$(package_version history atuin 18.17.0)"
-case "$(get_arch)" in
-  amd64) ATUIN_TARGET=x86_64-unknown-linux-gnu ;;
-  arm64) ATUIN_TARGET=aarch64-unknown-linux-gnu ;;
-  *) log_error "Unsupported Atuin architecture: $(get_arch)"; exit 1 ;;
-esac
-ASSET="atuin-${ATUIN_TARGET}.tar.gz"
+ATUIN_ARCH="$(get_arch)"
+ATUIN_REPO="$(package_release_field history atuin "$ATUIN_VERSION" "$ATUIN_ARCH" repo)"
+ATUIN_TAG="$(package_release_field history atuin "$ATUIN_VERSION" "$ATUIN_ARCH" tag)"
+ATUIN_ASSET="$(package_release_field history atuin "$ATUIN_VERSION" "$ATUIN_ARCH" asset)"
+ATUIN_CHECKSUM="$(package_release_field history atuin "$ATUIN_VERSION" "$ATUIN_ARCH" checksum)"
 install_github_archive \
-  atuin atuinsh/atuin "v${ATUIN_VERSION#v}" "$ASSET" \
-  "atuin-${ATUIN_TARGET}/atuin" \
-  "https://github.com/atuinsh/atuin/releases/download/{tag}/${ASSET}.sha256" \
+  atuin "$ATUIN_REPO" "$ATUIN_TAG" "$ATUIN_ASSET" \
+  "${ATUIN_ASSET%.tar.gz}/atuin" \
+  "$ATUIN_CHECKSUM" \
   'atuin --version'
 
 log_info "Atuin is installed but inactive by default to preserve existing shell history behavior"
