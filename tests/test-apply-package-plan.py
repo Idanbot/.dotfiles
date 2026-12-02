@@ -72,6 +72,62 @@ class ApplyPlanTests(unittest.TestCase):
             module.apply(*self.paths)
         self.assertEqual(self.paths[0].read_text(), original)
 
+    def test_bootstrap_chezmoi_updates_fallback_scripts_atomically(self):
+        self.paths[0].write_text(
+            'bootstrap:\n  chezmoi: "2.74.0"\ncore:\n  demo: "1.0.0"\n'
+        )
+        self.paths[1].write_text(
+            "bootstrap:\n  chezmoi:\n    source: apt_or_github\n"
+            "    owner: bootstrap\n    integrity: upstream-checksum\n"
+            + self.paths[1].read_text()
+        )
+        self.paths[3].write_text(
+            "bootstrap.chezmoi\tbootstrap\tchezmoi\t2.74.0\t2.74.2\t"
+            "upstream-checksum\told -> new\n"
+        )
+        install_sh = self.root / "install.sh"
+        helper_sh = self.root / "install-chezmoi.sh"
+        install_sh.write_text(
+            "install_chezmoi_fallback() {\n"
+            '  local version="${DOTFILES_CHEZMOI_VERSION:-2.74.0}"'
+            ' local_src="${SOURCE_OVERRIDE:-}"\n}\n'
+        )
+        helper_sh.write_text(
+            'VERSION="${DOTFILES_CHEZMOI_VERSION:-'
+            '$(package_version bootstrap chezmoi 2.74.0)}"\n'
+        )
+        module.apply(
+            *self.paths,
+            install_script_path=install_sh,
+            install_chezmoi_path=helper_sh,
+        )
+        self.assertIn('chezmoi: "2.74.2"', self.paths[0].read_text())
+        self.assertIn(
+            'local version="${DOTFILES_CHEZMOI_VERSION:-2.74.2}"',
+            install_sh.read_text(),
+        )
+        self.assertIn(
+            "$(package_version bootstrap chezmoi 2.74.2)",
+            helper_sh.read_text(),
+        )
+
+        self.paths[3].write_text(
+            "bootstrap.chezmoi\tbootstrap\tchezmoi\t2.74.2\t2.74.3\t"
+            "upstream-checksum\told -> new\n"
+        )
+        helper_sh.write_text("#!/usr/bin/env bash\necho missing pattern\n")
+        before = [path.read_bytes() for path in (self.paths[0], install_sh, helper_sh)]
+        with self.assertRaises(ValueError):
+            module.apply(
+                *self.paths,
+                install_script_path=install_sh,
+                install_chezmoi_path=helper_sh,
+            )
+        self.assertEqual(
+            [path.read_bytes() for path in (self.paths[0], install_sh, helper_sh)],
+            before,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

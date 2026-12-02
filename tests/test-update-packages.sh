@@ -25,12 +25,19 @@ copy_repo() {
   # fixture's covered tools to a known baseline so the test remains meaningful
   # after a real update set has been applied.
   sed -i \
+    -e 's/^  chezmoi: .*/  chezmoi: "2.74.0"/' \
     -e 's/^  fzf: .*/  fzf: "0.74.0"/' \
     -e 's/^  github_cli: .*/  github_cli: "2.98.0"/' \
     -e 's/^  eza: .*/  eza: "0.7.4"/' \
     -e 's/^  kitty: .*/  kitty: "0.48.1"/' \
     -e 's/^  claude_cli: .*/  claude_cli: "2.1.206"/' \
     "$target/packages.yaml"
+  sed -i \
+    "s/\${DOTFILES_CHEZMOI_VERSION:-[^}]*}/\${DOTFILES_CHEZMOI_VERSION:-2.74.0}/" \
+    "$target/scripts/install.sh"
+  sed -i \
+    "s/\$(package_version bootstrap chezmoi [^)]*)/\$(package_version bootstrap chezmoi 2.74.0)/" \
+    "$target/scripts/install-chezmoi.sh"
 }
 
 old_eza_amd64=bc0fc02d4ba500f9cac2353a43e67fe036785ecca6eb55378e050fac3c103059
@@ -54,6 +61,7 @@ new_gh_arm64=2222222222222222222222222222222222222222222222222222222222222222
 
 fixture="$TMP_ROOT/upgrades.tsv"
 cat >"$fixture" <<EOF
+bootstrap.chezmoi	2.74.9	upstream-checksum:old	upstream-checksum:new
 core.eza	0.7.5	amd64:$old_eza_amd64;arm64:$old_eza_arm64	amd64:$new_eza_amd64;arm64:$new_eza_arm64
 terminal.kitty	0.48.2	amd64:$old_kitty_amd64;arm64:$old_kitty_arm64	amd64:$new_kitty_amd64;arm64:$new_kitty_arm64
 ai_tools.claude_cli	2.1.207	npm:sha512-old	npm:sha512-new
@@ -133,6 +141,11 @@ current_antigravity_sha="$(sed -n '/^  antigravity_cli:/,/^  [a-z_]*:/s/^    sha
 DOTFILES_SOURCE_DIR="$all_repo" DOTFILES_UPGRADE_FIXTURE="$fixture" \
   "$all_repo/scripts/update-packages.sh" --apply-all \
   --report "$all_repo/upgrade-report.md" >"$TMP_ROOT/apply-all.out" 2>&1
+grep -Fq '  chezmoi: "2.74.9"' "$all_repo/packages.yaml" || fail "apply-all omitted chezmoi"
+grep -Fq "local version=\"\${DOTFILES_CHEZMOI_VERSION:-2.74.9}\"" "$all_repo/scripts/install.sh" ||
+  fail "apply-all left install.sh chezmoi fallback stale"
+grep -Fq "VERSION=\"\${DOTFILES_CHEZMOI_VERSION:-\$(package_version bootstrap chezmoi 2.74.9)}\"" \
+  "$all_repo/scripts/install-chezmoi.sh" || fail "apply-all left install-chezmoi.sh fallback stale"
 grep -Fq '  eza: "0.7.5"' "$all_repo/packages.yaml" || fail "apply-all omitted eza"
 grep -Fq '  kitty: "0.48.2"' "$all_repo/packages.yaml" || fail "apply-all omitted Kitty"
 grep -Fq "    sha256_amd64: $new_kitty_amd64" "$all_repo/packages.meta.yaml" || fail "apply-all omitted Kitty amd64 checksum"
@@ -202,13 +215,13 @@ pass "unknown target fails before mutation"
 rollback_repo="$TMP_ROOT/rollback"
 copy_repo "$rollback_repo"
 sed -i '/<!-- tool-versions:end -->/d' "$rollback_repo/README.md"
-before_rollback="$(sha256sum "$rollback_repo"/{packages.yaml,packages.meta.yaml,packages.lock,README.md} "$rollback_repo/docs/tool-inventory.md")"
+before_rollback="$(sha256sum "$rollback_repo"/{packages.yaml,packages.meta.yaml,packages.lock,README.md} "$rollback_repo/docs/tool-inventory.md" "$rollback_repo/scripts/install.sh" "$rollback_repo/scripts/install-chezmoi.sh")"
 if DOTFILES_SOURCE_DIR="$rollback_repo" DOTFILES_UPGRADE_FIXTURE="$fixture" \
-  "$rollback_repo/scripts/update-packages.sh" --apply core.eza@0.7.5 >/dev/null 2>&1; then
+  "$rollback_repo/scripts/update-packages.sh" --apply core.eza@0.7.5 bootstrap.chezmoi@2.74.9 >/dev/null 2>&1; then
   fail "malformed README inventory unexpectedly succeeded"
 fi
-[[ "$(sha256sum "$rollback_repo"/{packages.yaml,packages.meta.yaml,packages.lock,README.md} "$rollback_repo/docs/tool-inventory.md")" == "$before_rollback" ]] ||
+[[ "$(sha256sum "$rollback_repo"/{packages.yaml,packages.meta.yaml,packages.lock,README.md} "$rollback_repo/docs/tool-inventory.md" "$rollback_repo/scripts/install.sh" "$rollback_repo/scripts/install-chezmoi.sh")" == "$before_rollback" ]] ||
   fail "failed inventory generation did not roll back the complete update"
-pass "README generation failure rolls back versions, checksums, lock, and documentation"
+pass "README generation failure rolls back versions, checksums, lock, fallback scripts, and documentation"
 
 printf 'Package upgrade interface test passed\n'

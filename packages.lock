@@ -3,7 +3,7 @@
 
 generated_from:
   packages: 9979e757b1bd29f33faed7de04965c95035b356774e7567efa72bd0954965072
-  metadata: 86580245345c1b9de3343a5b50b6d9767dcfa06489621810d60dcafdba6654c5
+  metadata: 85e69bf41ec7e9e63eecda2662bf9b5aee9b87443bbc779e5c57fe030fcb5eb2
 
 tools:
   - section: bootstrap
@@ -685,7 +685,7 @@ tools:
     owner: vendor-installer
     binary: codex
     url: "https://releases.openai.com/codex/install.sh"
-    sha256: b698d8eb50c0fbe0214ea57b5bf2af439054108404c6d2b872989db02f4bd574
+    sha256: 58a00f6540fe1abc76766e329ae799172836af75c1766e30e9dcc6c22f20ba99
     integrity: pinned-sha256
   - section: ai_tools
     name: antigravity_cli

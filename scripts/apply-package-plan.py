@@ -13,6 +13,14 @@ import yaml
 from dotfiles.metadata import load_metadata, load_versions
 
 
+INSTALL_CHEZMOI_FALLBACK_RE = re.compile(
+    r'(install_chezmoi_fallback\(\)\s*\{\s*local version="\$\{DOTFILES_CHEZMOI_VERSION:-)([^}]+)(\}")'
+)
+INSTALL_CHEZMOI_HELPER_RE = re.compile(
+    r'(VERSION="\$\{DOTFILES_CHEZMOI_VERSION:-\$\(package_version bootstrap chezmoi )([^)]+)(\)\}")'
+)
+
+
 def scalar_node(document, keys):
     node = yaml.compose(document, Loader=yaml.BaseLoader)
     for key in keys:
@@ -50,12 +58,32 @@ def digest(value):
     return value.lower()
 
 
-def apply(packages_path, metadata_path, externals_path, plan_path):
+def render_script_version(document, pattern, latest, label):
+    """Update the hardcoded fallback chezmoi version in a script."""
+    updated, count = pattern.subn(
+        lambda match: f"{match.group(1)}{latest}{match.group(3)}", document
+    )
+    if count != 1:
+        raise ValueError(
+            f"Expected one chezmoi fallback version in {label}, found {count}"
+        )
+    return updated
+
+
+def apply(
+    packages_path,
+    metadata_path,
+    externals_path,
+    plan_path,
+    install_script_path=None,
+    install_chezmoi_path=None,
+):
     versions = load_versions(packages_path)
     load_metadata(metadata_path)
     paths = (packages_path, metadata_path, externals_path)
     documents = [path.read_text() for path in paths]
     changes = [[], [], []]
+    chezmoi_version = None
     seen = set()
     for raw in plan_path.read_text().splitlines():
         ident, section, key, current, latest, integrity, delta = raw.split("\t", 6)
@@ -65,7 +93,9 @@ def apply(packages_path, metadata_path, externals_path, plan_path):
         if versions.get(section, {}).get(key) != current:
             raise ValueError(f"Manifest changed since planning: {ident}")
         changes[0].append(((section, key), latest, True))
-        if ident == "core.fzf":
+        if ident == "bootstrap.chezmoi":
+            chezmoi_version = latest
+        elif ident == "core.fzf":
             checksum = digest(delta.split(" -> ", 1)[1].removeprefix("sha256:"))
             changes[2].extend(
                 [
@@ -98,7 +128,20 @@ def apply(packages_path, metadata_path, externals_path, plan_path):
     rendered = [
         render_edits(document, edits) for document, edits in zip(documents, changes)
     ]
-    for path, original, candidate in zip(paths, documents, rendered):
+    writes = list(zip(paths, documents, rendered))
+    if chezmoi_version is not None:
+        for script_path, pattern, label in (
+            (install_script_path, INSTALL_CHEZMOI_FALLBACK_RE, "install.sh"),
+            (install_chezmoi_path, INSTALL_CHEZMOI_HELPER_RE, "install-chezmoi.sh"),
+        ):
+            if script_path is None:
+                continue
+            original = script_path.read_text()
+            candidate = render_script_version(
+                original, pattern, chezmoi_version, label
+            )
+            writes.append((script_path, original, candidate))
+    for path, original, candidate in writes:
         if candidate == original:
             continue
         descriptor, temporary = tempfile.mkstemp(
@@ -117,9 +160,18 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("packages", "metadata", "externals", "plan"):
         parser.add_argument(name, type=Path)
+    parser.add_argument("--install-script", type=Path, default=None)
+    parser.add_argument("--install-chezmoi-script", type=Path, default=None)
     args = parser.parse_args()
     try:
-        apply(args.packages, args.metadata, args.externals, args.plan)
+        apply(
+            args.packages,
+            args.metadata,
+            args.externals,
+            args.plan,
+            install_script_path=args.install_script,
+            install_chezmoi_path=args.install_chezmoi_script,
+        )
     except (ValueError, OSError, KeyError, yaml.YAMLError) as error:
         parser.exit(1, f"Cannot apply upgrade plan: {error}\n")
 

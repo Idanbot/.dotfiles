@@ -1093,7 +1093,7 @@ bootstrap_download() {
 }
 
 install_chezmoi_fallback() {
-  local version="${DOTFILES_CHEZMOI_VERSION:-2.74.0}" local_src="${SOURCE_OVERRIDE:-${LOCAL_SOURCE:-}}"
+  local version="${DOTFILES_CHEZMOI_VERSION:-2.74.2}" local_src="${SOURCE_OVERRIDE:-${LOCAL_SOURCE:-}}"
   local state_root="${DOTFILES_STATE_DIR:-$HOME/.local/state/dotfiles}"
   if [[ -n "$local_src" && -f "$local_src/scripts/install-chezmoi.sh" && -f "$local_src/packages.yaml" ]]; then
     DOTFILES_SOURCE_DIR="$local_src" DOTFILES_SECTION="prerequisites" \

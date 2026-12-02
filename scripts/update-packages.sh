@@ -666,19 +666,25 @@ apply_plan() {
   fi
 
   backup="$WORK_DIR/backup"
-  mkdir -p "$backup/docs"
+  mkdir -p "$backup/docs" "$backup/scripts"
   cp "$PACKAGES_FILE" "$backup/packages.yaml"
   cp "$META_FILE" "$backup/packages.meta.yaml"
   cp "$EXTERNALS_FILE" "$backup/.chezmoiexternal.yaml"
   cp "$DOTFILES_SOURCE_DIR/packages.lock" "$backup/packages.lock"
   cp "$DOTFILES_SOURCE_DIR/docs/tool-inventory.md" "$backup/docs/tool-inventory.md"
   cp "$DOTFILES_SOURCE_DIR/README.md" "$backup/README.md"
+  cp "$DOTFILES_SOURCE_DIR/scripts/install.sh" "$backup/scripts/install.sh"
+  cp "$DOTFILES_SOURCE_DIR/scripts/install-chezmoi.sh" "$backup/scripts/install-chezmoi.sh"
 
   if ! /usr/bin/python3 "$DOTFILES_SOURCE_DIR/scripts/apply-package-plan.py" \
-    "$PACKAGES_FILE" "$META_FILE" "$EXTERNALS_FILE" "$selected"; then
+    "$PACKAGES_FILE" "$META_FILE" "$EXTERNALS_FILE" "$selected" \
+    --install-script "$DOTFILES_SOURCE_DIR/scripts/install.sh" \
+    --install-chezmoi-script "$DOTFILES_SOURCE_DIR/scripts/install-chezmoi.sh"; then
     cp "$backup/packages.yaml" "$PACKAGES_FILE"
     cp "$backup/packages.meta.yaml" "$META_FILE"
     cp "$backup/.chezmoiexternal.yaml" "$EXTERNALS_FILE"
+    cp "$backup/scripts/install.sh" "$DOTFILES_SOURCE_DIR/scripts/install.sh"
+    cp "$backup/scripts/install-chezmoi.sh" "$DOTFILES_SOURCE_DIR/scripts/install-chezmoi.sh"
     return 1
   fi
 
@@ -690,6 +696,8 @@ apply_plan() {
     cp "$backup/packages.lock" "$DOTFILES_SOURCE_DIR/packages.lock"
     cp "$backup/docs/tool-inventory.md" "$DOTFILES_SOURCE_DIR/docs/tool-inventory.md"
     cp "$backup/README.md" "$DOTFILES_SOURCE_DIR/README.md"
+    cp "$backup/scripts/install.sh" "$DOTFILES_SOURCE_DIR/scripts/install.sh"
+    cp "$backup/scripts/install-chezmoi.sh" "$DOTFILES_SOURCE_DIR/scripts/install-chezmoi.sh"
     return 1
   fi
   log_success "Applied $(wc -l <"$selected") verified package update(s)"

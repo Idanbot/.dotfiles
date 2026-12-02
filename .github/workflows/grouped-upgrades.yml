@@ -51,7 +51,8 @@ jobs:
           cat "$UPGRADE_REPORT" >>"$GITHUB_STEP_SUMMARY"
           if git diff --quiet -- \
             packages.yaml packages.meta.yaml packages.lock \
-            .chezmoiexternal.yaml docs/tool-inventory.md README.md; then
+            .chezmoiexternal.yaml docs/tool-inventory.md README.md \
+            scripts/install.sh scripts/install-chezmoi.sh; then
             echo 'changed=false' >>"$GITHUB_OUTPUT"
             echo 'No fully verified upgrades are available.' >>"$GITHUB_STEP_SUMMARY"
           else
@@ -77,7 +78,8 @@ jobs:
           git switch -C "$branch"
           git add \
             packages.yaml packages.meta.yaml packages.lock \
-            .chezmoiexternal.yaml docs/tool-inventory.md README.md
+            .chezmoiexternal.yaml docs/tool-inventory.md README.md \
+            scripts/install.sh scripts/install-chezmoi.sh
           git commit -m 'chore: refresh grouped tool versions'
 
           gh auth setup-git
