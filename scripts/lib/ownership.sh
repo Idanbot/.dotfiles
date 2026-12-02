@@ -2,16 +2,20 @@
 # Internal ownership helpers; source scripts/lib.sh as the public entry point.
 
 managed_operation_lock() {
-  local root
+  local root fd
   root="$(managed_state_root)"
   ensure_private_directory "$root"
   if [[ -n "${MANAGED_OPERATION_FD:-}" && "/proc/$BASHPID/fd/$MANAGED_OPERATION_FD" -ef "$root/ownership.lock" ]]; then
     flock -x "$MANAGED_OPERATION_FD"
     return
   fi
-  exec {MANAGED_OPERATION_FD}>"$root/ownership.lock"
-  chmod 600 "$root/ownership.lock"
-  flock -x "$MANAGED_OPERATION_FD"
+  exec {fd}>"$root/ownership.lock" || return 1
+  if ! chmod 600 "$root/ownership.lock" || ! flock -x "$fd"; then
+    exec {fd}>&-
+    unset MANAGED_OPERATION_FD
+    return 1
+  fi
+  MANAGED_OPERATION_FD="$fd"
 }
 
 managed_operation() {
@@ -179,24 +183,28 @@ snapshot_publication() (
 )
 
 restore_publication_metadata() (
-  local temporary="$1" destination="$2" root stamp ledger_fd
+  local temporary="$1" destination="$2" root stamp ledger_fd restore_dir
   root="$(managed_state_root)"
+  ensure_private_directory "$root" || return 1
   exec {ledger_fd}>"$root/ledger.lock"
   flock -x "$ledger_fd" || return 1
+  restore_dir="$(mktemp -d "$root/.restore-metadata.XXXXXX")" || return 1
+  trap 'rm -rf -- "$restore_dir"' EXIT
   stamp="$(ownership_stamp "$destination")"
   if [[ -f "$temporary/stamp" ]]; then
-    cp -p -- "$temporary/stamp" "$temporary/stamp-restore" || return 1
-    mv -Tf -- "$temporary/stamp-restore" "$stamp" || return 1
+    ensure_private_directory "$(dirname "$stamp")" || return 1
+    cp -p -- "$temporary/stamp" "$restore_dir/stamp-restore" || return 1
+    mv -Tf -- "$restore_dir/stamp-restore" "$stamp" || return 1
   else
     rm -f -- "$stamp" || return 1
   fi
-  : >"$temporary/ledger-restore"
+  : >"$restore_dir/ledger-restore"
   if [[ -f "$root/installed.tsv" ]]; then
-    awk -F '\t' -v target="$destination" '$4 != target' "$root/installed.tsv" >"$temporary/ledger-restore" || return 1
+    awk -F '\t' -v target="$destination" '$4 != target' "$root/installed.tsv" >"$restore_dir/ledger-restore" || return 1
   fi
-  cat "$temporary/records" >>"$temporary/ledger-restore" || return 1
-  chmod 600 "$temporary/ledger-restore" || return 1
-  mv -Tf -- "$temporary/ledger-restore" "$root/installed.tsv"
+  cat "$temporary/records" >>"$restore_dir/ledger-restore" || return 1
+  chmod 600 "$restore_dir/ledger-restore" || return 1
+  mv -Tf -- "$restore_dir/ledger-restore" "$root/installed.tsv"
 )
 
 restore_publication() {
@@ -345,38 +353,66 @@ install_managed_app() (
   temporary="$(mktemp -d "$(dirname "$destination")/.dotfiles-app.XXXXXX")" || return 1
   stage_id="$(publication_directory_id "$temporary")" || return 1
   cleanup_app() {
-    local rollback_failed=false
+    local status="$?" rollback_failed=false restore_dir=""
+    trap '' HUP INT TERM
     if [[ "$(publication_directory_id "$temporary")" != "$stage_id" ]]; then
-      log_error "Staging directory moved or was replaced; recovery files left in the original directory"
-      return 1
+      log_error "Staging directory moved or was replaced; recovery files left in the original directory" || true
+      exit 1
     fi
     if [[ "$changed" == true && "$committed" == false ]]; then
       for index in "${!paths[@]}"; do
         path="${paths[$index]}"
         rm -rf -- "$path" || rollback_failed=true
         if [[ -e "$temporary/old-$index" || -L "$temporary/old-$index" ]]; then
-          cp -a -- "$temporary/old-$index" "$path" || rollback_failed=true
+          cp -a --reflink=auto -- "$temporary/old-$index" "$path" || rollback_failed=true
         fi
         stamp="$(ownership_stamp "$path")"
-        rm -f -- "$stamp"
-        [[ ! -f "$temporary/stamp-$index" ]] || cp -p "$temporary/stamp-$index" "$stamp" || rollback_failed=true
+        if [[ -f "$temporary/stamp-$index" ]]; then
+          ensure_private_directory "$(dirname "$stamp")" || rollback_failed=true
+        else
+          rm -f -- "$stamp" || rollback_failed=true
+        fi
       done
-      exec {ledger_fd}>"$root/ledger.lock"
-      flock -x "$ledger_fd"
-      touch "$root/installed.tsv"
-      awk -F '\t' 'NR == FNR { paths[$0] = 1; next } !($4 in paths)' \
-        "$temporary/paths" "$root/installed.tsv" >"$temporary/ledger"
-      cat "$temporary/records" >>"$temporary/ledger"
-      chmod 600 "$temporary/ledger"
-      command mv -f "$temporary/ledger" "$root/installed.tsv" || rollback_failed=true
+      if ! {
+        exec {ledger_fd}>"$root/ledger.lock" &&
+          flock -x "$ledger_fd" &&
+          restore_dir="$(mktemp -d "$root/.restore-app-metadata.XXXXXX")"
+      }; then
+        rollback_failed=true
+      else
+        for index in "${!paths[@]}"; do
+          path="${paths[$index]}"
+          stamp="$(ownership_stamp "$path")"
+          if [[ -f "$temporary/stamp-$index" ]]; then
+            cp -p -- "$temporary/stamp-$index" "$restore_dir/stamp-restore" &&
+              mv -Tf -- "$restore_dir/stamp-restore" "$stamp" || rollback_failed=true
+          fi
+        done
+        : >"$restore_dir/ledger-restore"
+        if [[ -f "$root/installed.tsv" ]]; then
+          awk -F '\t' 'NR == FNR { paths[$0] = 1; next } !($4 in paths)' \
+            "$temporary/paths" "$root/installed.tsv" >"$restore_dir/ledger-restore" || rollback_failed=true
+        fi
+        cat "$temporary/records" >>"$restore_dir/ledger-restore" || rollback_failed=true
+        chmod 600 "$restore_dir/ledger-restore" || rollback_failed=true
+        mv -Tf -- "$restore_dir/ledger-restore" "$root/installed.tsv" || rollback_failed=true
+        rm -rf -- "$restore_dir" || true
+        exec {ledger_fd}>&-
+      fi
+      [[ "$status" != 0 ]] || status=1
     fi
     if [[ "$rollback_failed" == true ]]; then
-      log_error "Rollback incomplete; recovery files retained at $temporary"
-      return 1
+      log_error "Recovery files retained at $temporary; rollback incomplete for $destination" || true
+      [[ "$status" != 0 ]] || status=1
+      exit "$status"
     fi
-    rm -rf -- "$temporary"
+    rm -rf -- "$temporary" || status=1
+    exit "$status"
   }
   trap cleanup_app EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  trap 'exit 129' HUP
   cp -a -- "$source" "$temporary/new" || return 1
   "$probe" "$temporary/new" || return 1
   assert_publication_stage "$temporary" "$stage_id" || return 1

@@ -11,6 +11,9 @@ export DOTFILES_OMP_PLUGIN_ROOT="$HOME/.omp/plugins"
 mkdir -p "$HOME/.local/bin" "$TMP_ROOT/fixture/ponytail-4.9.0/skills/ponytail"
 printf '%s\n' '# Ponytail fixture' >"$TMP_ROOT/fixture/ponytail-4.9.0/skills/ponytail/SKILL.md"
 tar -czf "$TMP_ROOT/ponytail.tar.gz" -C "$TMP_ROOT/fixture" ponytail-4.9.0
+mkdir -p "$TMP_ROOT/fixture/ponytail-4.10.0/skills/ponytail"
+printf '%s\n' '# Ponytail 4.10.0' >"$TMP_ROOT/fixture/ponytail-4.10.0/skills/ponytail/SKILL.md"
+tar -czf "$TMP_ROOT/ponytail-4.10.0.tar.gz" -C "$TMP_ROOT/fixture" ponytail-4.10.0
 mkdir -p "$TMP_ROOT/fixture/caveman-4.1.0/skills/caveman"
 printf '%s\n' '# Caveman fixture' >"$TMP_ROOT/fixture/caveman-4.1.0/skills/caveman/SKILL.md"
 tar -czf "$TMP_ROOT/caveman.tar.gz" -C "$TMP_ROOT/fixture" caveman-4.1.0
@@ -23,6 +26,7 @@ download_verified() {
   [[ "${DOWNLOAD_FORCE_FAIL:-false}" != true ]] || return 1
   case "$url" in
     */juliusbrussee/caveman/*) cp "$TMP_ROOT/caveman.tar.gz" "$destination" ;;
+    */DietrichGebert/ponytail/*/v4.10.0) cp "$TMP_ROOT/ponytail-4.10.0.tar.gz" "$destination" ;;
     */DietrichGebert/ponytail/*) cp "$TMP_ROOT/ponytail.tar.gz" "$destination" ;;
     *) return 1 ;;
   esac
@@ -241,3 +245,32 @@ for scenario in external modified; do
     print_summary "Preserved OMP plugin"
   )
 done
+
+# Unmodified owned agent skills upgrade cleanly, while locally modified owned skills are preserved.
+(
+  export HOME="$TMP_ROOT/skill-upgrade"
+  export DOTFILES_STATE_DIR="$HOME/state"
+  source "$DOTFILES_DIR/scripts/lib.sh"
+  download_verified() {
+    local url="$1" destination="$2" _checksum="$3" _name="$4"
+    [[ "${DOWNLOAD_FORCE_FAIL:-false}" != true ]] || return 1
+    case "$url" in
+      */DietrichGebert/ponytail/*/v4.10.0) cp "$TMP_ROOT/ponytail-4.10.0.tar.gz" "$destination" ;;
+      */DietrichGebert/ponytail/*) cp "$TMP_ROOT/ponytail.tar.gz" "$destination" ;;
+      *) return 1 ;;
+    esac
+  }
+  install_github_agent_skill ponytail DietrichGebert/ponytail 4.9.0 fixture-sha
+  grep -Fxq '# Ponytail fixture' "$HOME/.agents/skills/ponytail/SKILL.md"
+  DOWNLOAD_FORCE_FAIL=true install_github_agent_skill ponytail DietrichGebert/ponytail 4.9.0 fixture-sha
+  install_github_agent_skill ponytail DietrichGebert/ponytail 4.10.0 fixture-sha
+  grep -Fxq '# Ponytail 4.10.0' "$HOME/.agents/skills/ponytail/SKILL.md"
+  target_is_owned "$HOME/.agents/skills/ponytail"
+  grep -Fq $'ponytail\t4.10.0\tagent-skill:DietrichGebert/ponytail' "$DOTFILES_STATE_DIR/installed.tsv"
+  [[ "$_INSTALLED" == 1 && "$_SKIPPED" == 1 && "$_UPGRADED" == 1 ]]
+
+  printf '# User edited skill\n' >"$HOME/.agents/skills/ponytail/SKILL.md"
+  DOWNLOAD_FORCE_FAIL=true install_github_agent_skill ponytail DietrichGebert/ponytail 4.11.0 fixture-sha
+  grep -Fxq '# User edited skill' "$HOME/.agents/skills/ponytail/SKILL.md"
+  [[ "$_PRESERVED" == 1 ]]
+)

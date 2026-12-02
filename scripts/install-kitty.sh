@@ -20,9 +20,36 @@ elif (($#)); then
   exit 2
 fi
 
-current="$("$TARGET/bin/kitty" --version 2>/dev/null || true)"
+active_kitty="$(command -v kitty 2>/dev/null || true)"
+current=""
+if [[ -x "$TARGET/bin/kitty" ]]; then
+  current="$(observe_version "$TARGET/bin/kitty" --version || true)"
+fi
 if [[ "$FORCE" == false ]]; then
-  decision_blocks_mutation kitty terminal.kitty "$VERSION" && exit 0
+  decision_blocks_mutation kitty terminal.kitty "$VERSION" "$active_kitty" && exit 0
+  if [[ -n "$active_kitty" ]]; then
+    active_resolved="$(realpath -m -- "$active_kitty" 2>/dev/null || printf '%s' "$active_kitty")"
+    target_resolved="$(realpath -m -- "$TARGET/bin/kitty" 2>/dev/null || printf '%s' "$TARGET/bin/kitty")"
+    if [[ "$active_resolved" != "$target_resolved" ]] && ! target_is_owned "$active_kitty"; then
+      active_version="$(observe_version "$active_kitty" --version || true)"
+      if [[ -n "$(extract_version "$active_version" || true)" ]] && version_ge "$active_version" "$VERSION"; then
+        log_skip "Kitty $(extract_version "$active_version") already installed externally at $active_kitty"
+      else
+        log_warn "Preserving external kitty at $active_kitty; manual migration required"
+        ((_PRESERVED++)) || true
+      fi
+      exit 0
+    fi
+  fi
+  if [[ -e "$TARGET" || -L "$TARGET" ]] && ! target_is_owned "$TARGET"; then
+    if [[ -n "$(extract_version "$current" || true)" ]] && version_ge "$current" "$VERSION"; then
+      log_skip "Preserving external or modified Kitty $(extract_version "$current") at $TARGET"
+    else
+      log_warn "Preserving unowned or locally modified Kitty at $TARGET; manual migration required"
+      ((_PRESERVED++)) || true
+    fi
+    exit 0
+  fi
 fi
 if [[ "$FORCE" == false && -x "$TARGET/bin/kitty" ]] && version_ge "$current" "$VERSION"; then
   log_skip "Kitty $VERSION already installed or newer"

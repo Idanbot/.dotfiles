@@ -21,7 +21,17 @@ NVIM_ROOT="$HOME/.local/share/dotfiles/tools/neovim/$NVIM_VERSION"
 nvim_probe() {
   "$1/bin/nvim" --clean --headless '+lua assert(vim.version().minor >= 12)' +qa
 }
-if [[ ! -x "$NVIM_ROOT/bin/nvim" ]] || ! version_ge "$(bounded_probe "$NVIM_ROOT/bin/nvim" --version 2>/dev/null | head -1 || true)" "$NVIM_VERSION"; then
+if [[ "$(realpath -m -- "$NVIM_ROOT")" != "$NVIM_ROOT" || -L "$NVIM_ROOT" ]]; then
+  log_error "Preserving redirected Neovim candidate path: $NVIM_ROOT"
+  exit 1
+fi
+if [[ -e "$NVIM_ROOT" ]]; then
+  assert_owned_target "$NVIM_ROOT" || exit 1
+fi
+if [[ ! -d "$NVIM_ROOT" || ! -f "$NVIM_ROOT/bin/nvim" || ! -x "$NVIM_ROOT/bin/nvim" ||
+  "$(realpath -m -- "$NVIM_ROOT/bin/nvim")" != "$NVIM_ROOT/bin/nvim" ]] ||
+  ! target_is_owned "$NVIM_ROOT" ||
+  ! version_ge "$(bounded_probe "$NVIM_ROOT/bin/nvim" --version 2>/dev/null | head -1 || true)" "$NVIM_VERSION"; then
   tmpdir="$(mktemp -d)"
   trap 'rm -rf -- "$tmpdir"' EXIT
   NVIM_REPO="$(package_release_field editor neovim "$NVIM_VERSION" "$NVIM_HOST_ARCH" repo)"

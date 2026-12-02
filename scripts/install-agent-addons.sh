@@ -50,6 +50,7 @@ if [[ "$addon" == context-mode || "$addon" == serena ]]; then
 fi
 # shellcheck source=scripts/lib.sh
 source "$DOTFILES_SOURCE_DIR/scripts/lib.sh"
+export DOTFILES_SECTION="${DOTFILES_SECTION:-ai}"
 
 if [[ "$addon" != graphify ]]; then
   key="$addon"
@@ -60,6 +61,8 @@ if [[ "$addon" != graphify ]]; then
     exit 1
   fi
 fi
+
+state_operation_lock "$(managed_state_root)"
 
 case "$addon" in
   ponytail)
@@ -74,12 +77,22 @@ case "$addon" in
     omp_install_package omp-ponytail-caveman "$version" ponytail-caveman
     ;;
   graphify)
+    managed_operation_lock
     destination="$HOME/.agents/skills/graphify"
     assert_canonical_parent "$destination"
     if [[ -e "$destination" || -L "$destination" ]]; then
       log_skip "Preserving existing Graphify skill at $destination"
     elif command_exists graphify; then
       graphify install --platform agents
+      if [[ ! -d "$destination" || -L "$destination" ]]; then
+        log_error "Graphify skill installation did not create a regular directory at $destination"
+        exit 1
+      fi
+      graphify_version="$(extract_version "$(observe_version graphify --version || true)" || true)"
+      if [[ -z "$graphify_version" ]]; then
+        graphify_version="$(package_version ai_tools graphify unknown)"
+      fi
+      record_install graphify "$graphify_version" agent-skill:graphify "$destination"
     else
       log_error "Graphify CLI is required; install the AI tools first"
       exit 1

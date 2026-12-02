@@ -355,6 +355,11 @@ install_github_agent_skill() { record "skill $*"; }
 omp_install_package() { record "omp-package $*"; }
 remove_retired_omp_optimizer() { record "retire-omp $*"; }
 assert_canonical_parent() { :; }
+managed_state_root() { printf '%s\n' "${DOTFILES_STATE_DIR:-$HOME/.local/state/dotfiles}"; }
+state_operation_lock() { :; }
+managed_operation_lock() { :; }
+extract_version() { printf '%s\n' "${1:-}"; }
+record_install() { :; }
 command_exists() { command -v "$1" >/dev/null 2>&1; }
 print_summary() { :; }
 '''
@@ -378,7 +383,16 @@ for existing in (False, True):
     for name in ("npm", "claude", "codex", "agy", "opencode", "omp", "graphify",
                  "rtk", "agent-mcp", "serena", "context-mode"):
         command = binary / name
-        command.write_text('#!/bin/bash\nprintf "%s %s\\n" "${0##*/}" "$*" >>"$BOOTSTRAP_CALLS"\n')
+        if name == "graphify":
+            command.write_text(
+                '#!/bin/bash\n'
+                'if [[ "${1:-}" == --version ]]; then echo 1.0.0; exit 0; fi\n'
+                'printf "%s %s\\n" "${0##*/}" "$*" >>"$BOOTSTRAP_CALLS"\n'
+                'mkdir -p "$HOME/.agents/skills/graphify"\n'
+                'printf "# Graphify\\n" >"$HOME/.agents/skills/graphify/SKILL.md"\n'
+            )
+        else:
+            command.write_text('#!/bin/bash\nprintf "%s %s\\n" "${0##*/}" "$*" >>"$BOOTSTRAP_CALLS"\n')
         command.chmod(0o755)
     if existing:
         for name in paths:

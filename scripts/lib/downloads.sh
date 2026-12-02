@@ -100,16 +100,27 @@ sha256_file() {
 checksum_for_asset() {
   local checksums="$1" asset="$2"
   awk -v asset="$asset" '
+    function ends_with(text, suffix, n, m) {
+      n = length(text)
+      m = length(suffix)
+      return n >= m && substr(text, n - m + 1) == suffix
+    }
     {
+      sub(/\r$/, "")
       hash = $1
-      if (NF == 1 && hash ~ /^[0-9a-fA-F]{64}$/) {
+      if (hash !~ /^[0-9a-fA-F]{64}$/) {
+        next
+      }
+      if (NF == 1) {
         print hash
         exit
       }
-      name = $2
-      sub(/^\*/, "", name)
-      sub(/^\.\//, "", name)
-      if (name == asset || name ~ ("/" asset "$") || $0 ~ ("[[:space:]]" asset "$") ) {
+      rest = $0
+      sub(/^[[:space:]]*[0-9a-fA-F]{64}[[:space:]]+/, "", rest)
+      sub(/[[:space:]]+$/, "", rest)
+      sub(/^\*/, "", rest)
+      sub(/^\.\//, "", rest)
+      if (rest == asset || ends_with(rest, "/" asset)) {
         print hash
         exit
       }
@@ -224,10 +235,20 @@ download_verification_material() (
 )
 
 discard_verification_material() {
-  local key root
+  local url="$1" key root cache_fd
   root="$(download_cache_root)/verification"
-  key="$(printf '%s' "$1" | sha256sum | awk '{print $1}')"
-  rm -f -- "$root/$key" "$root/$key.sha256"
+  key="$(printf '%s' "$url" | sha256sum | awk '{print $1}')"
+  [[ -d "$root" ]] || return 0
+  if command_exists flock; then
+    (
+      exec {cache_fd}>"$root/$key.lock" 2>/dev/null || exit 0
+      chmod 600 "$root/$key.lock" 2>/dev/null || true
+      flock -w "${DOTFILES_DOWNLOAD_CACHE_LOCK_TIMEOUT:-300}" "$cache_fd" || exit 0
+      rm -f -- "$root/$key" "$root/$key.sha256"
+    )
+  else
+    rm -f -- "$root/$key" "$root/$key.sha256"
+  fi
 }
 
 materialize_cached_download() {
@@ -254,9 +275,18 @@ download_verified_direct() {
   fi
   if ! verify_sha256 "$candidate" "$expected" "$label"; then
     rm -f "$candidate"
-    return 1
+    return 2
   fi
   mv -f "$candidate" "$dest"
+}
+
+_download_verified_direct_checked() {
+  local url="$1" dest="$2" expected="$3" checksum_name="$4" checksum_spec="$5" status=0
+  download_verified_direct "$url" "$dest" "$expected" "$checksum_name" || status=$?
+  if ((status == 2)) && [[ "$checksum_spec" == https://* ]]; then
+    discard_verification_material "$checksum_spec"
+  fi
+  ((status == 0)) || return 1
 }
 
 download_vendor_installer() {
@@ -293,20 +323,23 @@ download_verified() {
   esac
 
   if [[ ! "$expected" =~ ^[0-9a-fA-F]{64}$ ]]; then
+    if [[ "$checksum_spec" == https://* ]]; then
+      discard_verification_material "$checksum_spec"
+    fi
     log_error "Invalid or missing SHA256 declaration for $checksum_name"
     return 1
   fi
   expected="${expected,,}"
 
   if ! download_cache_enabled || ! command_exists flock; then
-    download_verified_direct "$url" "$dest" "$expected" "$checksum_name"
+    _download_verified_direct_checked "$url" "$dest" "$expected" "$checksum_name" "$checksum_spec"
     return
   fi
 
   cache_root="$(download_cache_root)"
   if ! prepare_download_cache "$cache_root"; then
     log_warn "Verified download cache is unavailable at $cache_root; downloading directly"
-    download_verified_direct "$url" "$dest" "$expected" "$checksum_name"
+    _download_verified_direct_checked "$url" "$dest" "$expected" "$checksum_name" "$checksum_spec"
     return
   fi
 
@@ -314,7 +347,7 @@ download_verified() {
   lock_file="$cache_root/locks/$expected.lock"
   if ! { exec {cache_lock_fd}>"$lock_file"; }; then
     log_warn "Cannot open the verified download cache lock; downloading directly"
-    download_verified_direct "$url" "$dest" "$expected" "$checksum_name"
+    _download_verified_direct_checked "$url" "$dest" "$expected" "$checksum_name" "$checksum_spec"
     return
   fi
   chmod 600 "$lock_file"
@@ -354,6 +387,9 @@ download_verified() {
     rm -f "$cache_candidate"
     flock -u "$cache_lock_fd"
     exec {cache_lock_fd}>&-
+    if [[ "$checksum_spec" == https://* ]]; then
+      discard_verification_material "$checksum_spec"
+    fi
     return 1
   fi
   chmod 600 "$cache_candidate"

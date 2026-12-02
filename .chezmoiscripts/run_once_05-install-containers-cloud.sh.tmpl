@@ -184,21 +184,46 @@ install_policy_apt gcloud google-cloud-cli cloud.gcloud "$GCLOUD_CURRENT"
 install_policy_apt az azure-cli cloud.azure_cli "$AZURE_CURRENT"
 
 CLOUDFLARED_VERSION="$(package_version cloud cloudflared 2026.7.3)"
-if runtime_is_current cloudflared "$CLOUDFLARED_VERSION" "$(observe_version cloudflared --version || true)"; then
+CLOUDFLARED_CURRENT="$(observe_version cloudflared --version || true)"
+CLOUDFLARED_BIN_DIR="$(dirname "$(command -v cloudflared || printf '%s/cloudflared' "$HOME/.local/bin")")"
+if DOTFILES_BIN_DIR="$CLOUDFLARED_BIN_DIR" runtime_is_current cloudflared "$CLOUDFLARED_VERSION" "$CLOUDFLARED_CURRENT"; then
   :
 else
   tmpdir="$(mktemp -d)"
-  CLOUDFLARED_REPO="$(package_release_field cloud cloudflared "$CLOUDFLARED_VERSION" "$ARCH" repo)"
   asset="$(package_release_field cloud cloudflared "$CLOUDFLARED_VERSION" "$ARCH" asset)"
   url="$(package_release_field cloud cloudflared "$CLOUDFLARED_VERSION" "$ARCH" url)"
   CLOUDFLARED_SHA="$(package_metadata cloud cloudflared "sha256_$ARCH")"
   log_info "Installing cloudflared $CLOUDFLARED_VERSION"
   download_verified "$url" "$tmpdir/$asset" "sha256:$CLOUDFLARED_SHA" "$asset"
-  sudo dpkg -i "$tmpdir/$asset"
+  CLOUDFLARED_BIN_DIR="$(dirname "$(command -v cloudflared || printf '%s/cloudflared' "$HOME/.local/bin")")"
+  if ! DOTFILES_BIN_DIR="$CLOUDFLARED_BIN_DIR" runtime_is_current cloudflared "$CLOUDFLARED_VERSION" \
+    "$(observe_version cloudflared --version || true)"; then
+    if ! sudo dpkg -i "$tmpdir/$asset"; then
+      apt_env apt-get -f -y install || {
+        rm -rf "$tmpdir"
+        log_error "cloudflared package installation failed"
+        exit 1
+      }
+    fi
+    hash -r
+    CLOUDFLARED_TARGET="$(command -v cloudflared || true)"
+    if [[ -z "$CLOUDFLARED_TARGET" || "$CLOUDFLARED_TARGET" != /* ]] ||
+      ! version_ge "$(observe_version cloudflared --version || true)" "$CLOUDFLARED_VERSION"; then
+      rm -rf "$tmpdir"
+      log_error "cloudflared installation did not reach $CLOUDFLARED_VERSION"
+      exit 1
+    fi
+    CLOUDFLARED_PKG="$(dpkg-deb -f "$tmpdir/$asset" Package 2>/dev/null || printf 'cloudflared\n')"
+    [[ -n "$CLOUDFLARED_PKG" ]] || CLOUDFLARED_PKG=cloudflared
+    record_install cloudflared "$CLOUDFLARED_VERSION" "dpkg:$CLOUDFLARED_PKG" "$CLOUDFLARED_TARGET"
+    if [[ -n "$CLOUDFLARED_CURRENT" ]]; then
+      ((_UPGRADED++)) || true
+    else
+      ((_INSTALLED++)) || true
+    fi
+    log_success "cloudflared $CLOUDFLARED_VERSION installed"
+  fi
   rm -rf "$tmpdir"
-  record_install cloudflared "$CLOUDFLARED_VERSION" "github:$CLOUDFLARED_REPO" /usr/bin/cloudflared
-  ((_INSTALLED++)) || true
-  log_success "cloudflared $CLOUDFLARED_VERSION installed"
 fi
 
 STERN_VERSION="$(package_version cloud stern 1.34.0)"

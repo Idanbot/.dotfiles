@@ -297,4 +297,33 @@ for early_stage in prerequisites source; do
   [[ ! -f "$early_state/runs/latest" ]]
 done
 
+# require_sudo keepalive must close FD 8 and preserve existing EXIT traps and exit codes.
+sudo_test="$TEST_HOME/sudo-keepalive"
+mkdir -p "$sudo_test"
+mkfifo "$sudo_test/fifo"
+timeout 3 cat "$sudo_test/fifo" >"$sudo_test/fifo-out" &
+cat_pid=$!
+set +e
+bash -c '
+  set -euo pipefail
+  exec 8>"$1/fifo"
+  trap "printf \"user-exit:%s\\n\" \"\$?\" >\"$1/exit-seen\"" EXIT
+  source "$2/scripts/lib.sh"
+  sudo() { return 0; }
+  require_sudo
+  printf "%s\n" "$_SUDO_KEEPALIVE_PID" >"$1/keepalive.pid"
+  exit 19
+' _ "$sudo_test" "$DOTFILES_DIR"
+sudo_status=$?
+set -e
+[[ "$sudo_status" -eq 19 ]]
+wait "$cat_pid"
+[[ "$(cat "$sudo_test/exit-seen")" == user-exit:19 ]]
+keepalive_pid="$(cat "$sudo_test/keepalive.pid")"
+[[ -n "$keepalive_pid" ]]
+if kill -0 "$keepalive_pid" 2>/dev/null; then
+  printf 'sudo keepalive PID %s survived script exit\n' "$keepalive_pid" >&2
+  exit 1
+fi
+
 printf 'Bootstrap lock test passed\n'

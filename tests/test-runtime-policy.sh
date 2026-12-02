@@ -128,14 +128,21 @@ source "$temporary/npm.sh"
 # APT may update only a package-owned command, and only the frozen upstream version.
 unset -f managed_link
 version_plan_value() { printf '2.9.0\n'; }
-dpkg-query() { printf 'azure-cli: %s\n' "$HOME/external/bin/az"; }
+dpkg-query() {
+  case "$1" in
+    -W) printf '2.9.0-2~noble\n' ;;
+    *) printf 'azure-cli: %s\n' "$HOME/external/bin/az" ;;
+  esac
+}
 apt-cache() { printf 'azure-cli | 3.0.0-1~noble | repo\nazure-cli | 2.9.0-2~noble | repo\n'; }
 sudo() { printf '%s\n' "$*" >>"$temporary/apt-calls"; }
 printf '#!/bin/sh\necho 2.1.0\n' >"$HOME/external/bin/az"
 chmod +x "$HOME/external/bin/az"
 install_policy_apt az azure-cli cloud.azure_cli 2.1.0
 [[ "$_UPGRADED" == 1 ]]
-grep -Fxq 'apt-get install -y azure-cli=2.9.0-2~noble' "$temporary/apt-calls"
+grep -Fq 'apt-get -o Acquire::Retries=3' "$temporary/apt-calls"
+grep -Fq 'install azure-cli=2.9.0-2~noble' "$temporary/apt-calls"
+grep -Fq $'azure-cli\t2.9.0-2~noble\tapt\tazure-cli' "$DOTFILES_STATE_DIR/installed.tsv"
 rm "$temporary/apt-calls"
 install_policy_apt az azure-cli cloud.azure_cli 3.0.0
 [[ ! -e "$temporary/apt-calls" ]]

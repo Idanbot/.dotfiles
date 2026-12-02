@@ -115,10 +115,24 @@ manager_is_current() {
   return 1
 }
 
+_bin_entry_state() {
+  local path="$1"
+  if [[ ! -e "$path" && ! -L "$path" ]]; then
+    printf 'absent\n'
+    return 0
+  fi
+  if [[ -L "$path" ]]; then
+    printf 'symlink:%s:%s\n' "$(stat -c '%d:%i:%y:%z' -- "$path")" "$(readlink -- "$path")"
+  else
+    printf 'entry:%s\n' "$(stat -c '%F:%d:%i:%s:%y:%z' -- "$path")"
+  fi
+}
+
 manager_transaction() (
   local callback="$1" kind="$2" package="$3" binary="$4" version="$5" temporary path index committed=false
+  local entry entry_name pre_name
   local -a paths=("${MANAGER_PATHS[@]}")
-  local -A saved=() previous_digests=() accepted=()
+  local -A saved=() previous_digests=() accepted=() preexisting_state=()
   for path in "${paths[@]}"; do saved["$path"]=true; done
   for path in "${paths[@]:1}"; do
     previous_digests["$path"]="$(managed_target_digest "$path")" || return 1
@@ -126,10 +140,20 @@ manager_transaction() (
   temporary="$(mktemp -d "$(managed_state_root)/.manager-transaction.XXXXXX")" || return 1
   printf '%s\n' "${paths[@]}" >"$temporary/targets"
   local bins="$MANAGER_BINS" target="$MANAGER_TARGET"
-  [[ ! -d "$bins" ]] || find "$bins" -mindepth 1 -maxdepth 1 -printf '%f\n' >"$temporary/bin-before"
-  touch "$temporary/bin-before"
+  if [[ -d "$bins" ]]; then
+    find "$bins" -mindepth 1 -maxdepth 1 -printf '%f\n' >"$temporary/bin-before"
+    mkdir -p "$temporary/bin-preexisting" || return 1
+    while IFS= read -r -d '' entry; do
+      entry_name="${entry##*/}"
+      [[ -z "${saved[$entry]:-}" ]] || continue
+      preexisting_state["$entry_name"]="$(_bin_entry_state "$entry")" || return 1
+      cp -a --reflink=auto -- "$entry" "$temporary/bin-preexisting/$entry_name" || return 1
+    done < <(find "$bins" -mindepth 1 -maxdepth 1 -print0)
+  else
+    : >"$temporary/bin-before"
+  fi
   cleanup_manager() {
-    local code="$?" failed=false current
+    local code="$?" failed=false current pre_name
     trap '' HUP INT TERM
     if [[ "$committed" == false ]]; then
       if current="$(/usr/bin/python3 "$DOTFILES_SOURCE_DIR/scripts/manager-scope.py" \
@@ -146,13 +170,22 @@ manager_transaction() (
       for index in "${!paths[@]}"; do
         restore_publication "$temporary/$index" "${paths[$index]}" || failed=true
       done
+      for pre_name in "${!preexisting_state[@]}"; do
+        if [[ "$(_bin_entry_state "$bins/$pre_name")" != "${preexisting_state[$pre_name]}" ]]; then
+          rm -rf -- "${bins:?}/${pre_name:?}" || failed=true
+          if [[ -e "$temporary/bin-preexisting/$pre_name" || -L "$temporary/bin-preexisting/$pre_name" ]]; then
+            cp -a --reflink=auto -- "$temporary/bin-preexisting/$pre_name" "$bins/$pre_name" || failed=true
+          fi
+        fi
+      done
+      [[ "$code" != 0 ]] || code=1
       if [[ "$failed" == true ]]; then
         log_error "Recovery files retained at $temporary; package rollback incomplete"
-        return 1
+        exit "$code"
       fi
     fi
-    rm -rf -- "$temporary" || return 1
-    return "$code"
+    rm -rf -- "$temporary" || code=1
+    exit "$code"
   }
   for index in "${!paths[@]}"; do
     mkdir "$temporary/$index" || return 1
@@ -166,6 +199,12 @@ manager_transaction() (
   trap 'exit 143' TERM
   trap 'exit 129' HUP
   "$callback" || return 1
+  for pre_name in "${!preexisting_state[@]}"; do
+    if [[ "$(_bin_entry_state "$bins/$pre_name")" != "${preexisting_state[$pre_name]}" ]]; then
+      log_error "Refusing package install that modified existing command: $bins/$pre_name"
+      return 1
+    fi
+  done
   manager_scope "$kind" "$package" "$binary" || return 1
   if [[ ! -x "$bins/$binary" ]] || { [[ -n "$MANAGER_VERSION" ]] && ! version_equals "$MANAGER_VERSION" "$version"; }; then
     log_error "$binary failed its installed package version check"
@@ -173,7 +212,10 @@ manager_transaction() (
   fi
   for path in "${MANAGER_PATHS[@]:1}"; do
     if [[ -z "${saved[$path]:-}" ]]; then
-      ! grep -Fxq -- "${path##*/}" "$temporary/bin-before" || return 1
+      if grep -Fxq -- "${path##*/}" "$temporary/bin-before"; then
+        log_error "Refusing package install with colliding command: $path"
+        return 1
+      fi
       index="${#paths[@]}"
       paths+=("$path")
       printf '%s\n' "$path" >>"$temporary/targets"

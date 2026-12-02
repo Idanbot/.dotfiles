@@ -208,6 +208,10 @@ check_ledger() {
     result warn install-ledger "not created yet" "run a managed installation"
     return
   }
+  [[ -r "$ledger" ]] || {
+    result fail install-ledger "cannot read $ledger" "check permissions on $ledger"
+    return
+  }
   malformed="$(awk -F '\t' 'NF != 6 || $1 == "" || $3 == "" || $4 == "" { count++ } END { print count + 0 }' "$ledger")"
   duplicates="$(awk -F '\t' '{ key = $1 FS $4; seen[key]++ } END { for (key in seen) if (seen[key] > 1) count++; print count + 0 }' "$ledger")"
   if ((malformed > 0)); then
@@ -222,11 +226,16 @@ check_ledger() {
 }
 
 check_private_mode() {
-  local path="$1" label="$2" mode
+  local path="$1" label="$2" mode target_mode
   [[ -e "$path" ]] || return 0
   mode="$(stat -c '%a' "$path")"
   if ((8#$mode & 8#077)); then
-    result fail "$label" "mode $mode exposes local-only data"
+    if [[ -d "$path" ]]; then
+      target_mode=700
+    else
+      target_mode=600
+    fi
+    result fail "$label" "mode $mode exposes local-only data" "run: chmod $target_mode \"$path\""
   else
     result pass "$label" "mode $mode"
   fi
@@ -291,20 +300,22 @@ if selected tmux; then
   check_file "$HOME/.tmux.conf" tmux-config
   check_file "$HOME/.config/tmuxp/agent-workspace.yaml" agent-workspace
   check_file "$HOME/.config/dotfiles/agents.yaml" agent-registry
-  if [[ "$QUICK" == false ]]; then
+  if [[ "$QUICK" == false && -r "$HOME/.tmux.conf" ]]; then
     TMUX_CHECK_CONFIG="$(mktemp)"
     # Killing a probe server while TPM runs asynchronously can orphan plugin
     # processes that recursively restart tmux. The probe only needs syntax.
-    sed '\|^[[:space:]]*run[[:space:]]\+-b.*tpm/tpm|d' \
-      "$HOME/.tmux.conf" >"$TMUX_CHECK_CONFIG"
-  fi
-  if [[ "$QUICK" == false ]] &&
-    tmux -L dotfiles-doctor -f "$TMUX_CHECK_CONFIG" start-server 2>/dev/null; then
-    tmux -L dotfiles-doctor kill-server 2>/dev/null || true
-    result pass tmux-config "server accepted configuration"
-  elif [[ "$QUICK" == false ]]; then
-    result fail tmux-config "tmux rejected configuration" \
-      "run: tmux -L dotfiles-debug -f ~/.tmux.conf start-server"
+    if sed '\|^[[:space:]]*run[[:space:]]\+-b.*tpm/tpm|d' \
+      "$HOME/.tmux.conf" >"$TMUX_CHECK_CONFIG" 2>/dev/null &&
+      tmux -L dotfiles-doctor -f "$TMUX_CHECK_CONFIG" start-server 2>/dev/null; then
+      tmux -L dotfiles-doctor kill-server 2>/dev/null || true
+      result pass tmux-config "server accepted configuration"
+    else
+      result fail tmux-config "tmux rejected configuration" \
+        "run: tmux -L dotfiles-debug -f ~/.tmux.conf start-server"
+    fi
+  elif [[ "$QUICK" == false && -e "$HOME/.tmux.conf" ]]; then
+    result fail tmux-config "unreadable $HOME/.tmux.conf" \
+      "check permissions on $HOME/.tmux.conf"
   fi
 fi
 
@@ -375,11 +386,14 @@ else
   result fail source-integrity "source is incomplete at $DOTFILES_SOURCE_DIR" \
     "repair with: dot sync --profile base"
 fi
-if ensure_private_directory "$STATE_ROOT" 2>/dev/null && [[ -w "$STATE_ROOT" ]]; then
+if [[ -d "$STATE_ROOT" && ! -L "$STATE_ROOT" && -w "$STATE_ROOT" ]]; then
   result pass state-directory "$STATE_ROOT is writable"
+elif [[ ! -e "$STATE_ROOT" && ! -L "$STATE_ROOT" ]]; then
+  result warn state-directory "$STATE_ROOT does not exist yet" \
+    "run bootstrap to initialize private state"
 else
   result fail state-directory "$STATE_ROOT is not writable" \
-    "restore ownership with: sudo chown -R \"$USER\":\"$USER\" \"$STATE_ROOT\""
+    "restore ownership with: sudo chown -R \"${USER:-user}\":\"${USER:-user}\" \"$STATE_ROOT\""
 fi
 check_private_mode "$STATE_ROOT" state-directory-mode
 check_ledger "$STATE_ROOT/installed.tsv"
@@ -392,7 +406,8 @@ for local_file in \
   "$HOME/.ssh/config.local"; do
   check_private_mode "$local_file" "local-$(basename "$local_file")"
 done
-if find "$DOTFILES_SOURCE_DIR" -maxdepth 2 -type f \( -name 'encrypted_*' -o -name 'key.txt' \) | grep -q .; then
+if [[ -n "$(find "$DOTFILES_SOURCE_DIR" -path "$DOTFILES_SOURCE_DIR/.git" -prune -o \
+  -type f \( -name 'encrypted_*' -o -name 'key.txt' \) -print -quit)" ]]; then
   result fail secret-boundary "encrypted payload or age identity found in public source" \
     "remove identities and encrypted payloads from the public repository"
 else

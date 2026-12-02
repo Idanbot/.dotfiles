@@ -43,16 +43,31 @@ else
     "$GCM_URL" \
     "$tmpdir/$asset" "sha256:$GCM_SHA" "$asset"
   # A verified download does not authorize replacing a changed executable.
+  GCM_BIN_DIR="$(dirname "$(command -v git-credential-manager || printf '%s/git-credential-manager' "$HOME/.local/bin")")"
   if ! DOTFILES_BIN_DIR="$GCM_BIN_DIR" runtime_is_current git-credential-manager "$GCM_VERSION" \
     "$(observe_version git-credential-manager --version || true)"; then
-    sudo dpkg -i "$tmpdir/$asset" || apt_env apt-get -f -y install
-    version_ge "$(observe_version git-credential-manager --version || true)" "$GCM_VERSION" || {
+    if ! sudo dpkg -i "$tmpdir/$asset"; then
+      apt_env apt-get -f -y install || {
+        rm -rf "$tmpdir"
+        log_error "Git Credential Manager package installation failed"
+        exit 1
+      }
+    fi
+    hash -r
+    GCM_TARGET="$(command -v git-credential-manager || true)"
+    if [[ -z "$GCM_TARGET" || "$GCM_TARGET" != /* ]] || ! version_ge "$(observe_version git-credential-manager --version || true)" "$GCM_VERSION"; then
       rm -rf "$tmpdir"
       log_error "Git Credential Manager installation did not reach $GCM_VERSION"
       exit 1
-    }
-    record_install git-credential-manager "$GCM_VERSION" dpkg gcm
-    ((_INSTALLED++)) || true
+    fi
+    GCM_PKG="$(dpkg-deb -f "$tmpdir/$asset" Package 2>/dev/null || printf 'gcm\n')"
+    [[ -n "$GCM_PKG" ]] || GCM_PKG=gcm
+    record_install git-credential-manager "$GCM_VERSION" "dpkg:$GCM_PKG" "$GCM_TARGET"
+    if [[ -n "$GCM_CURRENT" ]]; then
+      ((_UPGRADED++)) || true
+    else
+      ((_INSTALLED++)) || true
+    fi
     log_success "Git Credential Manager $GCM_VERSION installed"
   fi
   rm -rf "$tmpdir"

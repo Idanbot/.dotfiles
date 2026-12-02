@@ -87,9 +87,11 @@ record_install ponytail-caveman 1.1.26 omp:omp-ponytail-caveman \
   grep -Fq 'would omp plugin uninstall omp-ponytail-caveman'
 forget_install ponytail-caveman
 
+demo_stamp="$(ownership_stamp "$HOME/.local/bin/demo")"
+[[ -f "$demo_stamp" ]]
 "$DOTFILES_DIR/scripts/uninstall-tool.sh" --dry-run demo | grep -Fq 'would remove'
 "$DOTFILES_DIR/scripts/uninstall-tool.sh" demo >/dev/null
-[[ ! -e "$HOME/.local/bin/demo" ]]
+[[ ! -e "$HOME/.local/bin/demo" && ! -e "$demo_stamp" ]]
 ! grep -q '^demo' "$DOTFILES_STATE_DIR/installed.tsv"
 
 record_install distro 1 apt distro-package
@@ -251,5 +253,136 @@ if install_managed_app "$HOME/app-source" "$HOME/.local/app-test" app-test 2 tes
   exit 1
 fi
 grep -Fxq 'local edit' "$HOME/.local/app-test/sentinel"
+
+# Verify uninstall-tool.sh supports fzf, themes, dpkg packages, kitty launchers, aws-cli sudo, npm-in-node, and graphify.
+mkdir -p "$HOME/.fzf/bin" "$HOME/.config/btop/themes" "$HOME/.config/kitty/themes" "$HOME/.config/lazygit"
+printf '#!/bin/sh\necho 0.60.0\n' >"$HOME/.fzf/bin/fzf"
+chmod +x "$HOME/.fzf/bin/fzf"
+record_install fzf 0.60.0 github:junegunn/fzf "$HOME/.fzf/bin/fzf"
+printf 'btop\n' >"$HOME/.config/btop/themes/catppuccin_mocha.theme"
+record_install btop-theme c1 github:catppuccin/btop "$HOME/.config/btop/themes/catppuccin_mocha.theme"
+printf 'kitty\n' >"$HOME/.config/kitty/themes/catppuccin_mocha.conf"
+record_install kitty-theme c2 github:catppuccin/kitty "$HOME/.config/kitty/themes/catppuccin_mocha.conf"
+printf 'gui: {}\n' >"$HOME/.config/lazygit/config.yml"
+record_install lazygit-theme local dotfiles "$HOME/.config/lazygit/config.yml"
+for tool_target in \
+  "fzf:$HOME/.fzf/bin/fzf" \
+  "btop-theme:$HOME/.config/btop/themes/catppuccin_mocha.theme" \
+  "kitty-theme:$HOME/.config/kitty/themes/catppuccin_mocha.conf" \
+  "lazygit-theme:$HOME/.config/lazygit/config.yml"; do
+  u_tool="${tool_target%%:*}"
+  u_path="${tool_target#*:}"
+  u_stamp="$(ownership_stamp "$u_path")"
+  [[ -f "$u_stamp" ]]
+  "$DOTFILES_DIR/scripts/uninstall-tool.sh" "$u_tool" >/dev/null
+  [[ ! -e "$u_path" && ! -e "$u_stamp" ]]
+  ! grep -q "^$u_tool	" "$DOTFILES_STATE_DIR/installed.tsv"
+done
+
+# dpkg:cloudflared preserves by default, enforces ownership, and cleans receipt+stamp with --include-packages.
+(
+  mkdir -p "$HOME/cf-bin" "$HOME/cf-mocks"
+  cf_bin="$HOME/cf-bin/cloudflared"
+  printf '#!/bin/sh\necho 2026.7.3\n' >"$cf_bin"
+  chmod +x "$cf_bin"
+  record_install cloudflared 2026.7.3 dpkg:cloudflared "$cf_bin"
+  cat >"$HOME/cf-mocks/dpkg-query" <<'EOF'
+#!/usr/bin/env bash
+printf 'cloudflared: %s\n' "$2"
+EOF
+  cat >"$HOME/cf-mocks/sudo" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$HOME/cf-sudo-calls"
+if [[ "$*" == *'apt-get remove -y cloudflared'* ]]; then
+  rm -f "$HOME/cf-bin/cloudflared"
+fi
+EOF
+  chmod +x "$HOME/cf-mocks/dpkg-query" "$HOME/cf-mocks/sudo"
+  PATH="$HOME/cf-mocks:$PATH"
+  "$DOTFILES_DIR/scripts/uninstall-tool.sh" cloudflared | grep -Fq 'preserved dpkg package cloudflared'
+  [[ -e "$cf_bin" && ! -e "$HOME/cf-sudo-calls" ]]
+  printf '# local mod\n' >>"$cf_bin"
+  if "$DOTFILES_DIR/scripts/uninstall-tool.sh" --include-packages cloudflared >/dev/null 2>&1; then
+    printf 'Modified cloudflared was uninstalled\n' >&2
+    exit 1
+  fi
+  [[ ! -e "$HOME/cf-sudo-calls" ]]
+  record_install cloudflared 2026.7.3 dpkg:cloudflared "$cf_bin"
+  "$DOTFILES_DIR/scripts/uninstall-tool.sh" --include-packages --dry-run cloudflared |
+    grep -Fq 'would apt remove cloudflared'
+  [[ ! -e "$HOME/cf-sudo-calls" ]]
+  "$DOTFILES_DIR/scripts/uninstall-tool.sh" --include-packages cloudflared >/dev/null
+  grep -Fq 'apt-get remove -y cloudflared' "$HOME/cf-sudo-calls"
+  [[ ! -e "$cf_bin" && ! -e "$(ownership_stamp "$cf_bin")" ]]
+  ! grep -q '^cloudflared	' "$DOTFILES_STATE_DIR/installed.tsv"
+)
+
+# aws-cli removal escalates via sudo for /usr/local/aws-cli and clears the stamp.
+(
+  mkdir -p "$HOME/aws-mocks"
+  cat >"$HOME/aws-mocks/sudo" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$HOME/aws-sudo-calls"
+EOF
+  chmod +x "$HOME/aws-mocks/sudo"
+  PATH="$HOME/aws-mocks:$PATH"
+  record_install aws 2.36.7 aws-installer /usr/local/aws-cli
+  # Non-existent /usr/local/aws-cli still triggers sudo rm -rf escalation cleanly in fixture.
+  "$DOTFILES_DIR/scripts/uninstall-tool.sh" aws >/dev/null
+  grep -Fxq 'rm -rf -- /usr/local/aws-cli' "$HOME/aws-sudo-calls"
+  ! grep -q '^aws	' "$DOTFILES_STATE_DIR/installed.tsv"
+)
+
+# kitty uninstall removes app tree, kitty+kitten links, desktop launchers, receipts, and stamps.
+mkdir -p "$HOME/kitty-src/bin" "$HOME/.local/share/applications"
+install -m 755 "$HOME/good" "$HOME/kitty-src/bin/kitty"
+install -m 755 "$HOME/good" "$HOME/kitty-src/bin/kitten"
+kitty_test_probe() { "$1/bin/kitty" && "$1/bin/kitten"; }
+install_managed_app "$HOME/kitty-src" "$HOME/.local/kitty.app" kitty 1.0 github:kovidgoyal/kitty kitty_test_probe kitty kitten
+printf '[Desktop Entry]\nName=Kitty\n' >"$HOME/kitty.desktop.src"
+install_managed_file "$HOME/kitty.desktop.src" "$HOME/.local/share/applications/kitty.desktop" kitty-launcher 1.0 github:kovidgoyal/kitty 644
+install_managed_file "$HOME/kitty.desktop.src" "$HOME/.local/share/applications/kitty-open.desktop" kitty-launcher 1.0 github:kovidgoyal/kitty 644
+"$DOTFILES_DIR/scripts/uninstall-tool.sh" kitty >/dev/null
+for kitty_path in \
+  "$HOME/.local/kitty.app" \
+  "$HOME/.local/bin/kitty" \
+  "$HOME/.local/bin/kitten" \
+  "$HOME/.local/share/applications/kitty.desktop" \
+  "$HOME/.local/share/applications/kitty-open.desktop"; do
+  [[ ! -e "$kitty_path" && ! -L "$kitty_path" && ! -e "$(ownership_stamp "$kitty_path")" ]]
+done
+! grep -Eq '^(kitty|kitten|kitty-launcher)	' "$DOTFILES_STATE_DIR/installed.tsv"
+
+# Uninstalling npm inside an owned node-dist tree refreshes the Node digest.
+node_root="$HOME/.local/share/dotfiles/tools/node/26.0.0"
+mkdir -p "$node_root/bin" "$node_root/lib/node_modules/npm"
+printf '#!/bin/sh\necho v26.0.0\n' >"$node_root/bin/node"
+printf 'npm\n' >"$node_root/lib/node_modules/npm/index.js"
+chmod +x "$node_root/bin/node"
+record_install node 26.0.0 node-dist "$node_root"
+record_install npm 12.0.0 npm "$node_root/lib/node_modules/npm"
+"$DOTFILES_DIR/scripts/uninstall-tool.sh" npm >/dev/null
+[[ ! -e "$node_root/lib/node_modules/npm" && ! -e "$(ownership_stamp "$node_root/lib/node_modules/npm")" ]]
+target_is_owned "$node_root"
+
+# install-agent-addons.sh graphify records receipt+stamp and uninstalls cleanly.
+mkdir -p "$HOME/graphify-bin"
+cat >"$HOME/graphify-bin/graphify" <<'EOF'
+#!/usr/bin/env bash
+if [[ "${1:-}" == --version ]]; then
+  echo 1.2.3
+  exit 0
+fi
+mkdir -p "$HOME/.agents/skills/graphify"
+printf '# Graphify skill\n' >"$HOME/.agents/skills/graphify/SKILL.md"
+EOF
+chmod +x "$HOME/graphify-bin/graphify"
+PATH="$HOME/graphify-bin:$PATH" bash "$DOTFILES_DIR/scripts/install-agent-addons.sh" graphify --agent all
+target_is_owned "$HOME/.agents/skills/graphify"
+grep -Fq $'graphify\t1.2.3\tagent-skill:graphify\t'"$HOME/.agents/skills/graphify" \
+  "$DOTFILES_STATE_DIR/installed.tsv"
+"$DOTFILES_DIR/scripts/uninstall-tool.sh" graphify >/dev/null
+[[ ! -e "$HOME/.agents/skills/graphify" && ! -e "$(ownership_stamp "$HOME/.agents/skills/graphify")" ]]
+! grep -q '^graphify	' "$DOTFILES_STATE_DIR/installed.tsv"
 
 printf 'Ownership ledger test passed\n'

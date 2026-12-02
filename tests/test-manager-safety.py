@@ -39,7 +39,7 @@ if "install" in args and "uninstall" not in args:
     names = os.environ.get("COMMANDS", "review-cli,review-helper").split(",")
     for name in names:
         link = binary_dir / name
-        if (link.exists() or link.is_symlink()) and "--force" not in args:
+        if (link.exists() or link.is_symlink()) and "--force" not in args and not os.environ.get("OVERWRITE_COLLISION"):
             if not link.is_symlink() or link.resolve() != target / "bin" / name:
                 sys.exit(8)
     if os.environ.get("FAIL") == "before": sys.exit(9)
@@ -784,6 +784,63 @@ class ManagerSafetyTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertTrue(target.exists())
         self.assertEqual(self.manager_calls(), [])
+
+    def test_npm_colliding_secondary_bin_is_preserved_even_when_manager_overwrites(self):
+        self.seed("npm")
+        collision = self.prefix / "bin/new-helper"
+        collision.write_text("user command\n")
+        before = self.receipt_state()
+        result = self.shell(
+            "npm_install_global review-package 2.0.0 review-cli",
+            check=False,
+            COMMANDS="review-cli,review-helper,new-helper",
+            OVERWRITE_COLLISION="1",
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(collision.read_text(), "user command\n")
+        self.assertEqual(
+            subprocess.check_output([str(self.bin / "review-cli")], text=True).strip(),
+            "1.0.0",
+        )
+        self.assertEqual(self.receipt_state(), before)
+
+    def test_npm_uninstall_inside_owned_node_tree_refreshes_node_digest(self):
+        node_root = self.home / ".local/share/dotfiles/tools/node/26.0.0"
+        (node_root / "bin").mkdir(parents=True)
+        node_bin = node_root / "bin/node"
+        node_bin.write_text("#!/bin/sh\necho v26.0.0\n")
+        node_bin.chmod(0o755)
+        self.prefix = node_root
+        self.env["DOTFILES_NPM_PREFIX"] = str(node_root)
+        self.seed("npm")
+        self.shell(
+            'record_install node 26.0.0 node-dist "$NODE_ROOT"',
+            NODE_ROOT=str(node_root),
+        )
+        self.uninstall()
+        self.shell('target_is_owned "$NODE_ROOT"', NODE_ROOT=str(node_root))
+        self.seed("npm")
+        self.shell(
+            'record_install node 26.0.0 node-dist "$NODE_ROOT"',
+            NODE_ROOT=str(node_root),
+        )
+        (node_root / "user-edit").write_text("keep")
+        self.uninstall()
+        self.assertEqual(
+            self.shell(
+                'target_is_owned "$NODE_ROOT"', check=False, NODE_ROOT=str(node_root)
+            ).returncode,
+            1,
+        )
+
+    def test_cleanup_manager_propagates_temp_cleanup_failure(self):
+        self.seed("uv")
+        result = self.shell(
+            'rm() { [[ "$*" != *".manager-transaction."* ]] || return 1; command rm "$@"; }; '
+            "install_uv_tool review-cli review-package 2.0.0",
+            check=False,
+        )
+        self.assertNotEqual(result.returncode, 0)
 
 
 if __name__ == "__main__":

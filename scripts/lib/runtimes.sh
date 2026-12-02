@@ -654,13 +654,15 @@ omp_plugin_transaction() (
       restore_publication "$temporary/root" "$root" || failed=true
       restore_publication_metadata "$temporary/package" "$target" || failed=true
       restore_publication "$temporary/validation" "$validation" || failed=true
+      [[ "$status" != 0 ]] || status=1
     fi
     if [[ "$failed" == true ]]; then
       log_error "OMP recovery incomplete for $tool; retain recovery files at $temporary"
-      return 1
+      [[ "$status" != 0 ]] || status=1
+      exit "$status"
     fi
-    rm -rf -- "$temporary"
-    return "$status"
+    rm -rf -- "$temporary" || status=1
+    exit "$status"
   }
   trap cleanup_omp EXIT
   trap 'exit 130' INT
@@ -803,15 +805,32 @@ install_github_agent_skill() {
 
 _install_github_agent_skill() {
   local skill="$1" repo="$2" version="$3" expected_sha="$4"
-  local destination="$HOME/.agents/skills/$skill"
-  if [[ -f "$destination/SKILL.md" && ! -L "$destination" &&
-    "$(realpath -m -- "$(dirname "$destination")")" == "$(dirname "$destination")" ]]; then
-    log_skip "$skill agent skill already exists"
+  local destination="$HOME/.agents/skills/$skill" installed_version=""
+  if [[ "$(realpath -m -- "$(dirname "$destination")")" != "$(dirname "$destination")" ]]; then
+    log_warn "Preserving existing or redirected $skill skill destination; manual migration required"
+    ((_PRESERVED++)) || true
     return 0
   fi
-  if [[ -e "$destination" || -L "$destination" ||
-    "$(realpath -m -- "$(dirname "$destination")")" != "$(dirname "$destination")" ]]; then
+  if [[ -e "$destination" || -L "$destination" ]]; then
+    if [[ -d "$destination" && ! -L "$destination" ]] && target_is_owned "$destination"; then
+      if [[ -r "$(managed_state_root)/installed.tsv" ]]; then
+        installed_version="$(
+          awk -F '\t' -v skill="$skill" -v owner="agent-skill:$repo" -v target="$destination" \
+            '$1 == skill && $3 == owner && $4 == target { print $2; exit }' \
+            "$(managed_state_root)/installed.tsv"
+        )"
+      fi
+      if [[ -n "$installed_version" ]] && version_ge "$installed_version" "$version"; then
+        log_skip "$skill agent skill $installed_version already installed or newer"
+        return 0
+      fi
+      _publish_github_agent_skill "$skill" "$repo" "$version" "$expected_sha" || return 1
+      ((_UPGRADED++)) || true
+      log_success "$skill agent skill upgraded to $version"
+      return 0
+    fi
     log_warn "Preserving existing or redirected $skill skill destination; manual migration required"
+    ((_PRESERVED++)) || true
     return 0
   fi
 

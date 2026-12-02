@@ -2,6 +2,7 @@
 # Internal packages helpers; source scripts/lib.sh as the public entry point.
 
 _SUDO_KEEPALIVE_PID=""
+_SUDO_PREV_EXIT_TRAP=""
 _APT_UPDATED=false
 
 apt_update_stamp() {
@@ -49,20 +50,55 @@ cleanup_sudo_keepalive() {
   fi
 }
 
+_sudo_extract_exit_trap() {
+  local spec="$1"
+  eval "set -- $spec"
+  if [[ "${3:-}" != *_sudo_exit_handler* ]]; then
+    _SUDO_PREV_EXIT_TRAP="${3:-}"
+  fi
+}
+
+_sudo_capture_exit_trap() {
+  local spec
+  spec="$(trap -p EXIT || true)"
+  [[ -n "$spec" ]] || return 0
+  _sudo_extract_exit_trap "$spec"
+}
+
+_sudo_exit_handler() {
+  local _sudo_exit_status=$?
+  set +e
+  cleanup_sudo_keepalive
+  if [[ -n "${_SUDO_PREV_EXIT_TRAP:-}" ]]; then
+    (exit "$_sudo_exit_status")
+    eval "$_SUDO_PREV_EXIT_TRAP"
+  fi
+  exit "$_sudo_exit_status"
+}
+
 require_sudo() {
+  local parent_pid="${BASHPID:-$$}"
   if ! sudo -n true 2>/dev/null; then
     log_info "Sudo access is required for system packages"
     sudo -v
   fi
   if [[ -z "${_SUDO_KEEPALIVE_PID:-}" ]]; then
+    _sudo_capture_exit_trap
     (
-      while kill -0 "$PPID" 2>/dev/null; do
+      sleep_pid=""
+      trap '[[ -z "$sleep_pid" ]] || kill "$sleep_pid" 2>/dev/null || true; exit 0' TERM INT HUP EXIT
+      [[ -z "${STATE_OPERATION_FD:-}" ]] || exec {STATE_OPERATION_FD}>&-
+      [[ -z "${MANAGED_OPERATION_FD:-}" ]] || exec {MANAGED_OPERATION_FD}>&-
+      while kill -0 "$parent_pid" 2>/dev/null; do
         sudo -n true 2>/dev/null || exit 0
-        sleep 45
+        sleep 45 &
+        sleep_pid=$!
+        wait "$sleep_pid" 2>/dev/null || true
+        sleep_pid=""
       done
-    ) &
+    ) </dev/null >/dev/null 2>&1 8>&- &
     _SUDO_KEEPALIVE_PID=$!
-    trap cleanup_sudo_keepalive EXIT
+    trap '_sudo_exit_handler' EXIT
   fi
 }
 
@@ -167,19 +203,32 @@ reconcile_apt_source() {
 
 install_apt_key() {
   local url="$1" destination="$2" expected_fingerprint="$3"
-  local armored actual tmp
-  tmp="$(mktemp -d)"
+  local armored actual tmp expected fingerprints
+  expected="${expected_fingerprint// /}"
+  expected="${expected^^}"
+  if [[ ! "$expected" =~ ^[0-9A-F]{40}$ ]]; then
+    log_error "Invalid APT signing key fingerprint declaration for $url"
+    return 1
+  fi
+  tmp="$(mktemp -d)" || return 1
   armored="$tmp/key.asc"
-  download "$url" "$armored"
-  actual="$(gpg --show-keys --with-colons "$armored" 2>/dev/null | awk -F: '$1 == "fpr" {print $10; exit}')"
-  if [[ "${actual^^}" != "${expected_fingerprint// /}" ]]; then
-    rm -rf "$tmp"
+  if ! download "$url" "$armored"; then
+    rm -rf -- "$tmp"
+    return 1
+  fi
+  fingerprints="$(gpg --show-keys --with-colons "$armored" 2>/dev/null | awk -F: '$1 == "fpr" { print toupper($10) }' || true)"
+  if ! actual="$(grep -Fx -m 1 -- "$expected" <<<"$fingerprints")" || [[ -z "$actual" ]]; then
+    rm -rf -- "$tmp"
     log_error "APT signing key fingerprint mismatch for $url"
     return 1
   fi
-  gpg --dearmor <"$armored" >"$tmp/key.gpg"
-  sudo install -m 0644 "$tmp/key.gpg" "$destination"
-  rm -rf "$tmp"
+  if ! gpg --dearmor <"$armored" >"$tmp/key.gpg" ||
+    ! sudo install -m 0644 "$tmp/key.gpg" "$destination"; then
+    rm -rf -- "$tmp"
+    log_error "Failed to install verified APT signing key for $url"
+    return 1
+  fi
+  rm -rf -- "$tmp"
   log_success "Verified APT signing key ${actual: -16}"
 }
 
@@ -463,45 +512,60 @@ decision_blocks_mutation() {
 }
 
 install_policy_apt() {
-  local binary="$1" package="$2" id="$3" current="$4" target versions candidate
+  local binary="$1" package="$2" id="$3" current="$4" target versions candidate install_spec installed_version
   target="$(version_plan_value "$id" target)"
-  if [[ -z "$target" ]]; then
-    sudo apt-get install -y "$package" || return $?
-    if [[ -n "$current" ]]; then
-      ((_UPGRADED++)) || true
-    else
-      ((_INSTALLED++)) || true
-    fi
-    return
+  if [[ -n "$target" ]]; then
+    decision_blocks_mutation "$binary" "$id" "$target" && return 0
   fi
-  decision_blocks_mutation "$binary" "$id" "$target" && return 0
   if command_exists "$binary"; then
-    if version_ge "$current" "$target"; then
+    if [[ -n "$target" ]] && version_ge "$current" "$target"; then
       log_skip "$binary $(extract_version "$current") is at or above run target $target"
-      return
+      return 0
     fi
-    if ! dpkg-query -S "$(readlink -f "$(command -v "$binary")")" 2>/dev/null |
-      grep -Fq "$package:"; then
+    if ! dpkg-query -S "$(readlink -f -- "$(command -v "$binary")")" 2>/dev/null |
+      awk -F: -v pkg="$package" '$1 == pkg { found = 1 } END { exit !found }'; then
       log_warn "Preserving unowned $binary at $(command -v "$binary"); update skipped"
-      return
+      ((_PRESERVED++)) || true
+      return 0
     fi
   fi
-  versions="$(apt-cache madison "$package")"
-  candidate="$(awk -F '|' -v target="$target" '
-    { gsub(/^[ \t]+|[ \t]+$/, "", $2)
-      if ($2 == target || index($2, target "-") == 1) {print $2; exit} }
-  ' <<<"$versions")"
-  [[ -n "$candidate" ]] || {
-    log_error "$package $target is not yet available from its signed APT repository; retry after publication"
-    return 1
-  }
-  sudo apt-get install -y "$package=$candidate" || return $?
+  if [[ -z "$target" ]]; then
+    install_spec="$package"
+  else
+    versions="$(apt-cache madison "$package")"
+    candidate="$(awk -F '|' -v target="$target" '
+      { gsub(/^[ \t]+|[ \t]+$/, "", $2)
+        if ($2 == target || index($2, target "-") == 1) {print $2; exit} }
+    ' <<<"$versions")"
+    [[ -n "$candidate" ]] || {
+      log_error "$package $target is not yet available from its signed APT repository; retry after publication"
+      return 1
+    }
+    install_spec="$package=$candidate"
+  fi
+  apt_env apt-get \
+    -o Acquire::Retries=3 \
+    -o Dpkg::Options::=--force-confold \
+    -y --no-install-recommends install "$install_spec" || return $?
+  if installed_version="$(dpkg-query -W -f='${Version}' "$package" 2>/dev/null)" && [[ -n "$installed_version" ]]; then
+    record_install "$package" "$installed_version" apt "$package"
+  else
+    log_warn "APT resolved $package without a concrete installed version; not recording a receipt"
+  fi
   if [[ -n "$current" ]]; then
     ((_UPGRADED++)) || true
-    log_success "$binary upgraded to $target via signed APT repository"
+    if [[ -n "$target" ]]; then
+      log_success "$binary upgraded to $target via signed APT repository"
+    else
+      log_success "$binary upgraded via signed APT repository"
+    fi
   else
     ((_INSTALLED++)) || true
-    log_success "$binary installed at $target via signed APT repository"
+    if [[ -n "$target" ]]; then
+      log_success "$binary installed at $target via signed APT repository"
+    else
+      log_success "$binary installed via signed APT repository"
+    fi
   fi
 }
 

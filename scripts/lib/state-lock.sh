@@ -16,7 +16,7 @@ state_lock_delegated() {
 }
 
 state_operation_lock() {
-  local root="$1" timeout="${DOTFILES_LOCK_TIMEOUT:-0}"
+  local root="$1" timeout="${DOTFILES_LOCK_TIMEOUT:-0}" fd
   [[ "$timeout" =~ ^[0-9]+$ ]] || {
     printf 'Invalid lock timeout\n' >&2
     return 2
@@ -28,12 +28,18 @@ state_operation_lock() {
   umask 077
   mkdir -p "$root" || return 1
   chmod 700 "$root" || return 1
-  exec {STATE_OPERATION_FD}>>"$root/bootstrap.lock"
-  chmod 600 "$root/bootstrap.lock"
-  if ! flock -w "$timeout" "$STATE_OPERATION_FD"; then
+  exec {fd}>>"$root/bootstrap.lock" || return 1
+  if ! chmod 600 "$root/bootstrap.lock"; then
+    exec {fd}>&-
+    return 1
+  fi
+  if ! flock -w "$timeout" "$fd"; then
+    exec {fd}>&-
+    unset STATE_OPERATION_FD
     printf 'Dotfiles state lock is busy; retry or set DOTFILES_LOCK_TIMEOUT (lock: %s/bootstrap.lock)\n' "$root" >&2
     return 75
   fi
+  STATE_OPERATION_FD="$fd"
 }
 
 state_operation_unlock() {

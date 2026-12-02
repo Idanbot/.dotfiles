@@ -105,4 +105,72 @@ LIB
   fi
   ! grep -q ' install ' "$BOOTSTRAP_CALLS"
 )
+
+# Exercise the real install_apt_key implementation for multi-key bundles, normalization, and tmp cleanup.
+(
+  key_tmp="$temporary/apt-key-tmp"
+  mkdir -p "$key_tmp"
+  export TMPDIR="$key_tmp"
+  dest_dir="$temporary/apt-key-dest"
+  mkdir -p "$dest_dir"
+  unset -f gpg install_apt_key sudo
+  # shellcheck source=scripts/lib/packages.sh
+  source "$DOTFILES_DIR/scripts/lib/packages.sh"
+  caller_trap_ran="$temporary/caller-trap-ran"
+  trap 'touch "$caller_trap_ran"' EXIT
+
+  sudo() {
+    if [[ "${FAIL_SUDO_INSTALL:-0}" == 1 ]]; then
+      return 1
+    fi
+    "$@"
+  }
+  download() {
+    if [[ "${FAIL_KEY_DOWNLOAD:-0}" == 1 ]]; then
+      return 22
+    fi
+    printf 'armored-key\n' >"$2"
+  }
+  gpg() {
+    case "${1:-}" in
+      --show-keys)
+        printf 'fpr:::::::::AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA:\n'
+        printf 'fpr:::::::::D55C0D1AC78A8D8126CB631CFC9CA96ACA026560:\n'
+        ;;
+      --dearmor)
+        printf 'dearmored-keyring\n'
+        ;;
+      *) return 1 ;;
+    esac
+  }
+
+  # Multi-key bundle matches second fingerprint even with lowercase/spaced expected input.
+  install_apt_key https://example.invalid/key.asc "$dest_dir/good.gpg" \
+    'd55c 0d1a c78a 8d81 26cb 631c fc9c a96a ca02 6560'
+  [[ "$(cat "$dest_dir/good.gpg")" == dearmored-keyring ]]
+  [[ -z "$(find "$key_tmp" -mindepth 1 -print)" ]]
+
+  # Mismatch, download failure, and sudo install failure all clean up $tmp and keep no leaks.
+  if install_apt_key https://example.invalid/key.asc "$dest_dir/bad.gpg" \
+    '0000000000000000000000000000000000000000'; then
+    printf 'Mismatched fingerprint was accepted\n' >&2
+    exit 1
+  fi
+  [[ ! -e "$dest_dir/bad.gpg" && -z "$(find "$key_tmp" -mindepth 1 -print)" ]]
+
+  if FAIL_KEY_DOWNLOAD=1 install_apt_key https://example.invalid/key.asc "$dest_dir/dl.gpg" \
+    D55C0D1AC78A8D8126CB631CFC9CA96ACA026560; then
+    printf 'Download failure succeeded\n' >&2
+    exit 1
+  fi
+  [[ -z "$(find "$key_tmp" -mindepth 1 -print)" ]]
+
+  if FAIL_SUDO_INSTALL=1 install_apt_key https://example.invalid/key.asc "$dest_dir/sudo.gpg" \
+    D55C0D1AC78A8D8126CB631CFC9CA96ACA026560; then
+    printf 'Sudo install failure succeeded\n' >&2
+    exit 1
+  fi
+  [[ -z "$(find "$key_tmp" -mindepth 1 -print)" ]]
+)
+[[ -f "$temporary/caller-trap-ran" ]]
 printf 'Scoped APT key repair tests passed\n'

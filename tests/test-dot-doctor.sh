@@ -88,6 +88,32 @@ done
 EOF
 chmod +x "$TMP_ROOT/bin/fc-list"
 chmod 755 "$TMP_ROOT/home/.local/state/dotfiles"
+exposed_state_json="$(
+  HOME="$TMP_ROOT/home" \
+    DOTFILES_SOURCE_DIR="$TMP_ROOT/source" \
+    DOTFILES_STATE_DIR="$TMP_ROOT/home/.local/state/dotfiles" \
+    PATH="$TMP_ROOT/bin:$SYSTEM_PATH" \
+    "$DOTFILES_DIR/scripts/doctor.sh" --sections fonts --quick --json || true
+)"
+python3 -c '
+import json, sys
+report = json.load(sys.stdin)
+assert report["healthy"] is False, report
+assert any(
+    result["name"] == "state-directory-mode"
+    and result["state"] == "fail"
+    and "755" in result["detail"]
+    for result in report["results"]
+), report
+assert any(
+    result["name"] == "nerd-font"
+    and result["state"] == "pass"
+    and "fontconfig" in result["detail"]
+    for result in report["results"]
+), report
+' <<<"$exposed_state_json"
+[[ "$(stat -c '%a' "$TMP_ROOT/home/.local/state/dotfiles")" == 755 ]]
+chmod 700 "$TMP_ROOT/home/.local/state/dotfiles"
 registered_font_json="$(
   HOME="$TMP_ROOT/home" \
     DOTFILES_SOURCE_DIR="$TMP_ROOT/source" \
@@ -106,7 +132,6 @@ assert any(
     for result in report["results"]
 )
 ' <<<"$registered_font_json"
-[[ "$(stat -c '%a' "$TMP_ROOT/home/.local/state/dotfiles")" == 700 ]]
 
 mkdir -p "$TMP_ROOT/home/.local/share/fonts/FiraMono"
 printf 'font fixture\n' \
@@ -343,5 +368,65 @@ assert any(
 ), (sys.argv[2], report)
 PY
 done
+
+# Missing $STATE_ROOT must remain absent (doctor.sh stays strictly read-only).
+missing_state_json="$(
+  HOME="$TMP_ROOT/home" \
+    DOTFILES_SOURCE_DIR="$TMP_ROOT/source" \
+    DOTFILES_STATE_DIR="$TMP_ROOT/missing-state" \
+    PATH="$TMP_ROOT/bin:$SYSTEM_PATH" \
+    "$DOTFILES_DIR/scripts/doctor.sh" --sections detect --quick --json
+)"
+[[ ! -e "$TMP_ROOT/missing-state" ]]
+python3 -c '
+import json, sys
+report = json.load(sys.stdin)
+assert any(
+    item["name"] == "state-directory" and item["state"] == "warn"
+    for item in report["results"]
+), report
+' <<<"$missing_state_json"
+
+# Missing ~/.tmux.conf without --quick must fail cleanly and still emit valid --json.
+rm -f "$HOME/.tmux.conf"
+tmux_exit=0
+missing_tmux_json="$(
+  HOME="$TMP_ROOT/home" \
+    DOTFILES_SOURCE_DIR="$TMP_ROOT/source" \
+    DOTFILES_STATE_DIR="$DOTFILES_STATE_DIR" \
+    PATH="$TMP_ROOT/bin:$SYSTEM_PATH" \
+    "$DOTFILES_DIR/scripts/doctor.sh" --sections tmux --json
+)" || tmux_exit=$?
+[[ "$tmux_exit" == 1 ]]
+python3 -c '
+import json, sys
+report = json.load(sys.stdin)
+assert report["healthy"] is False, report
+assert any(
+    item["name"] == "tmux-config" and item["state"] == "fail"
+    for item in report["results"]
+), report
+' <<<"$missing_tmux_json"
+
+# Secret boundary check detects files nested deeper than maxdepth 2.
+mkdir -p "$TMP_ROOT/source/a/b/c"
+touch "$TMP_ROOT/source/a/b/c/key.txt"
+nested_secret_json="$(
+  HOME="$TMP_ROOT/home" \
+    DOTFILES_SOURCE_DIR="$TMP_ROOT/source" \
+    DOTFILES_STATE_DIR="$DOTFILES_STATE_DIR" \
+    PATH="$TMP_ROOT/bin:$SYSTEM_PATH" \
+    "$DOTFILES_DIR/scripts/doctor.sh" --sections detect --quick --json || true
+)"
+rm -rf "$TMP_ROOT/source/a"
+python3 -c '
+import json, sys
+report = json.load(sys.stdin)
+assert report["healthy"] is False, report
+assert any(
+    item["name"] == "secret-boundary" and item["state"] == "fail"
+    for item in report["results"]
+), report
+' <<<"$nested_secret_json"
 
 printf 'Dot doctor source recovery test passed\n'

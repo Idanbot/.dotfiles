@@ -60,4 +60,45 @@ apt_install zsh
 installed_set=""
 apt_install zsh
 [[ "$(<"$APT_CALLS")" == $'update\ninstall:zsh' ]]
+
+# install_policy_apt records receipts and enforces ownership even without DOTFILES_VERSION_PLAN.
+(
+  unset DOTFILES_VERSION_PLAN
+  mkdir -p "$fixture/policy-bin"
+  export PATH="$fixture/policy-bin:$PATH"
+  policy_calls="$fixture/policy-calls"
+  : >"$policy_calls"
+  apt_env() {
+    printf '%s\n' "$*" >>"$policy_calls"
+    if [[ "$*" == *'install policy-az'* ]]; then
+      printf '#!/bin/sh\necho 2.9.0\n' >"$fixture/policy-bin/policy-az"
+      chmod +x "$fixture/policy-bin/policy-az"
+    fi
+  }
+  dpkg-query() {
+    case "$*" in
+      *-W*policy-az) printf '2.9.0-1~noble\n' ;;
+      *-W*no-version-pkg) return 0 ;;
+      *-S*) return 1 ;;
+      *) return 1 ;;
+    esac
+  }
+  install_policy_apt policy-az policy-az cloud.azure_cli ""
+  grep -Fq 'Acquire::Retries=3' "$policy_calls"
+  grep -Fq 'install policy-az' "$policy_calls"
+  grep -Fq $'policy-az\t2.9.0-1~noble\tapt\tpolicy-az\tcore' "$ledger"
+
+  # Unowned binary without DOTFILES_VERSION_PLAN must be preserved rather than overwritten.
+  : >"$policy_calls"
+  printf '#!/bin/sh\necho 1.0.0\n' >"$fixture/policy-bin/unowned-az"
+  chmod +x "$fixture/policy-bin/unowned-az"
+  before_preserved="$_PRESERVED"
+  install_policy_apt unowned-az policy-az cloud.azure_cli 1.0.0
+  [[ ! -s "$policy_calls" ]]
+  [[ "$_PRESERVED" -eq $((before_preserved + 1)) ]]
+
+  # Empty dpkg-query -W version skips writing a receipt.
+  install_policy_apt missing-ver no-version-pkg cloud.azure_cli ""
+  ! grep -q '^no-version-pkg' "$ledger"
+)
 printf 'APT receipt test passed\n'

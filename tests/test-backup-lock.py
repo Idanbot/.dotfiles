@@ -232,6 +232,74 @@ class BackupLockTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertTrue((self.home / "installed").is_file())
 
+    def test_state_operation_lock_fails_closed_on_retry_after_busy(self):
+        with (self.state / "bootstrap.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            result = subprocess.run(
+                [
+                    "bash",
+                    "-c",
+                    'source "$DOTFILES_SOURCE_DIR/scripts/lib.sh"; '
+                    's1=0; state_operation_lock "$DOTFILES_STATE_DIR" 2>/dev/null || s1=$?; '
+                    'fd1="${STATE_OPERATION_FD:-unset}"; '
+                    's2=0; state_operation_lock "$DOTFILES_STATE_DIR" 2>/dev/null || s2=$?; '
+                    'fd2="${STATE_OPERATION_FD:-unset}"; '
+                    'printf "%s:%s:%s:%s\\n" "$s1" "$fd1" "$s2" "$fd2"',
+                ],
+                env={**self.env, "DOTFILES_SOURCE_DIR": str(ROOT)},
+                capture_output=True,
+                text=True,
+                timeout=8,
+                check=True,
+            )
+        self.assertEqual(result.stdout.strip(), "75:unset:75:unset")
+
+    def test_uninstall_and_agent_addons_respect_bootstrap_lock(self):
+        skill = self.home / ".agents/skills/ponytail"
+        skill.mkdir(parents=True)
+        (skill / "SKILL.md").write_text("# Ponytail\n")
+        subprocess.run(
+            [
+                "bash",
+                "-c",
+                'source "$DOTFILES_SOURCE_DIR/scripts/lib.sh"; '
+                'record_install ponytail 4.9.0 agent-skill:DietrichGebert/ponytail "$HOME/.agents/skills/ponytail"',
+            ],
+            env={**self.env, "DOTFILES_SOURCE_DIR": str(ROOT)},
+            check=True,
+            timeout=8,
+        )
+        ledger = self.state / "installed.tsv"
+        ledger_before = ledger.read_bytes()
+        with (self.state / "bootstrap.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            uninstall_result = subprocess.run(
+                ["bash", str(ROOT / "scripts/uninstall-tool.sh"), "ponytail"],
+                env={**self.env, "DOTFILES_SOURCE_DIR": str(ROOT)},
+                capture_output=True,
+                text=True,
+                timeout=8,
+            )
+            addon_result = subprocess.run(
+                [
+                    "bash",
+                    str(ROOT / "scripts/install-agent-addons.sh"),
+                    "ponytail",
+                    "--agent",
+                    "all",
+                ],
+                env={**self.env, "DOTFILES_SOURCE_DIR": str(ROOT)},
+                capture_output=True,
+                text=True,
+                timeout=8,
+            )
+        self.assertEqual(uninstall_result.returncode, 75)
+        self.assertIn("state lock", uninstall_result.stderr)
+        self.assertEqual(addon_result.returncode, 75)
+        self.assertIn("state lock", addon_result.stderr)
+        self.assertTrue((skill / "SKILL.md").is_file())
+        self.assertEqual(ledger.read_bytes(), ledger_before)
+
 
 if __name__ == "__main__":
     if not Path("/.dockerenv").exists():

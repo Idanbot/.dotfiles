@@ -344,4 +344,150 @@ PY
     done
   done
 )
+
+# A dpkg-installed GCM self-upgrades cleanly on subsequent runs without being misclassified as unowned distro.
+(
+  export HOME="$temporary/gcm-self-upgrade" DOTFILES_SECTION=system
+  export DOTFILES_STATE_DIR="$HOME/state" DOTFILES_VERSION_PLAN="$HOME/versions.json"
+  mkdir -p "$HOME/external/bin"
+  export PATH="$HOME/external/bin:$PATH"
+  source "$ROOT/scripts/lib.sh"
+  GCM_TARGET_VERSION="$(package_version system git_credential_manager)"
+  export GCM_TARGET_VERSION HOME
+  printf '#!/bin/sh\necho gcm\n' >"$HOME/external/bin/dpkg-deb"
+  printf '#!/bin/sh\n[ "$1" = -S ] || exit 1\nprintf "gcm: %%s\\n" "$2"\n' >"$HOME/external/bin/dpkg-query"
+  chmod +x "$HOME/external/bin/dpkg-deb" "$HOME/external/bin/dpkg-query"
+  sudo() {
+    printf '%s\n' "$*" >>"$HOME/dpkg-calls"
+    if [[ "$1 $2" == 'dpkg -i' ]]; then
+      printf '#!/bin/sh\necho "%s"\n' "$GCM_TARGET_VERSION" >"$HOME/external/bin/git-credential-manager"
+      chmod +x "$HOME/external/bin/git-credential-manager"
+    fi
+  }
+  download_verified() {
+    printf 'deb-fixture\n' >"$2"
+  }
+  : >"$HOME/dpkg-calls"
+  printf '{"tools":{}}\n' >"$DOTFILES_VERSION_PLAN"
+  source "$temporary/git-credential-manager.sh" >"$HOME/pass1.log"
+  [[ "$(wc -l <"$HOME/dpkg-calls")" == 1 ]]
+  target_is_owned "$HOME/external/bin/git-credential-manager"
+  grep -Fq $'\tdpkg:gcm\t'"$HOME/external/bin/git-credential-manager" "$DOTFILES_STATE_DIR/installed.tsv"
+
+  # Simulate an older owned GCM install and confirm preflight + section self-upgrade it.
+  printf '#!/bin/sh\necho 1.0.0\n' >"$HOME/external/bin/git-credential-manager"
+  chmod +x "$HOME/external/bin/git-credential-manager"
+  record_install git-credential-manager 1.0.0 dpkg:gcm "$HOME/external/bin/git-credential-manager"
+  /usr/bin/python3 "$ROOT/scripts/install-policy.py" preflight --source "$ROOT" \
+    --sections system --reviewed-baseline --plan "$DOTFILES_VERSION_PLAN" >"$HOME/preflight-upgrade.log"
+  jq -e '.tools["system.git_credential_manager"].decision |
+    .backend == "dpkg" and .operation == "update" and .evidence.ownership == "verified-dotfiles"' \
+    "$DOTFILES_VERSION_PLAN" >/dev/null
+  source "$temporary/git-credential-manager.sh" >"$HOME/pass2.log"
+  [[ "$(wc -l <"$HOME/dpkg-calls")" == 2 ]]
+  [[ "$("$HOME/external/bin/git-credential-manager")" == "$GCM_TARGET_VERSION" ]]
+  target_is_owned "$HOME/external/bin/git-credential-manager"
+
+  /usr/bin/python3 "$ROOT/scripts/install-policy.py" preflight --source "$ROOT" \
+    --sections system --reviewed-baseline --plan "$DOTFILES_VERSION_PLAN" >"$HOME/preflight-noop.log"
+  jq -e '.tools["system.git_credential_manager"].decision.operation == "noop"' \
+    "$DOTFILES_VERSION_PLAN" >/dev/null
+  source "$temporary/git-credential-manager.sh" >"$HOME/pass3.log"
+  [[ "$(wc -l <"$HOME/dpkg-calls")" == 2 ]]
+)
+
+# cloudflared dpkg install handles apt-get -f fallback, post-install verification, and drift protection.
+awk '/^CLOUDFLARED_VERSION=/ { block = 1 } /^STERN_VERSION=/ { exit } block' \
+  "$ROOT/.chezmoiscripts/run_once_05-install-containers-cloud.sh.tmpl" >"$temporary/cloudflared.sh"
+(
+  export HOME="$temporary/cloudflared-dpkg" DOTFILES_SECTION=cloud
+  export DOTFILES_STATE_DIR="$HOME/state" DOTFILES_VERSION_PLAN="$HOME/versions.json"
+  mkdir -p "$HOME/external/bin"
+  export PATH="$HOME/external/bin:$PATH"
+  source "$ROOT/scripts/lib.sh"
+  ARCH="$(get_arch)"
+  export ARCH
+  CF_TARGET_VERSION="$(package_version cloud cloudflared)"
+  export CF_TARGET_VERSION
+  printf '#!/bin/sh\necho cloudflared\n' >"$HOME/external/bin/dpkg-deb"
+  printf '#!/bin/sh\n[ "$1" = -S ] || exit 1\nprintf "cloudflared: %%s\\n" "$2"\n' >"$HOME/external/bin/dpkg-query"
+  chmod +x "$HOME/external/bin/dpkg-deb" "$HOME/external/bin/dpkg-query"
+  sudo() {
+    printf 'sudo:%s\n' "$*" >>"$HOME/cf-calls"
+    if [[ "$1 $2" == 'dpkg -i' ]]; then
+      return 1
+    fi
+  }
+  apt_env() {
+    printf 'apt:%s\n' "$*" >>"$HOME/cf-calls"
+    printf '#!/bin/sh\necho "cloudflared version %s (built 2026-01-01)"\n' "$CF_TARGET_VERSION" \
+      >"$HOME/external/bin/cloudflared"
+    chmod +x "$HOME/external/bin/cloudflared"
+  }
+  download_verified() { printf 'deb\n' >"$2"; }
+  : >"$HOME/cf-calls"
+  printf '{"tools":{}}\n' >"$DOTFILES_VERSION_PLAN"
+  source "$temporary/cloudflared.sh" >"$HOME/cf-install.log"
+  grep -Fq 'apt:apt-get -f -y install' "$HOME/cf-calls"
+  target_is_owned "$HOME/external/bin/cloudflared"
+  grep -Fq $'\tdpkg:cloudflared\t'"$HOME/external/bin/cloudflared" "$DOTFILES_STATE_DIR/installed.tsv"
+
+  # Failing post-install version verification must abort without writing a receipt.
+  rm -f "$HOME/external/bin/cloudflared"
+  forget_install cloudflared "$HOME/external/bin/cloudflared"
+  apt_env() {
+    printf '#!/bin/sh\necho "cloudflared version 0.0.1"\n' >"$HOME/external/bin/cloudflared"
+    chmod +x "$HOME/external/bin/cloudflared"
+  }
+  if (source "$temporary/cloudflared.sh" >"$HOME/cf-bad.log" 2>&1); then
+    printf 'cloudflared accepted below-target dpkg installation\n' >&2
+    exit 1
+  fi
+  ! grep -q '^cloudflared' "$DOTFILES_STATE_DIR/installed.tsv"
+)
+
+# run_once_07 must refuse unowned, locally modified, or redirected $NVIM_ROOT without probing or linking.
+awk '/^NVIM_VERSION=/ { block = 1 } /^print_summary/ { exit } block' \
+  "$ROOT/.chezmoiscripts/run_once_07-install-neovim.sh.tmpl" >"$temporary/nvim-root-check.sh"
+for nvim_case in unowned modified symlink; do
+  (
+    export HOME="$temporary/nvim-case-$nvim_case"
+    export DOTFILES_STATE_DIR="$HOME/state"
+    mkdir -p "$HOME/.local/bin" "$HOME/other"
+    source "$ROOT/scripts/lib.sh"
+    NVIM_TARGET_VERSION="$(package_version editor neovim 0.12.4)"
+    root_dir="$HOME/.local/share/dotfiles/tools/neovim/$NVIM_TARGET_VERSION"
+    if [[ "$nvim_case" == symlink ]]; then
+      mkdir -p "$(dirname "$root_dir")"
+      ln -s "$HOME/other" "$root_dir"
+    else
+      mkdir -p "$root_dir/bin"
+      printf '#!/bin/sh\necho "NVIM v%s"\n' "$NVIM_TARGET_VERSION" >"$root_dir/bin/nvim"
+      chmod +x "$root_dir/bin/nvim"
+      if [[ "$nvim_case" == modified ]]; then
+        record_install nvim "$NVIM_TARGET_VERSION" github:neovim/neovim "$root_dir"
+        printf '# user edit\n' >>"$root_dir/bin/nvim"
+      fi
+    fi
+    observe_version() { return 1; }
+    bounded_probe() {
+      printf 'unexpected-probe\n' >>"$HOME/probe-calls"
+      return 0
+    }
+    download_verified() {
+      printf 'unexpected-download\n' >&2
+      return 99
+    }
+    managed_link() {
+      printf 'unexpected-link\n' >&2
+      return 99
+    }
+    if (source "$temporary/nvim-root-check.sh" >"$HOME/nvim.log" 2>&1); then
+      printf 'run_once_07 accepted %s NVIM_ROOT\n' "$nvim_case" >&2
+      exit 1
+    fi
+    [[ ! -e "$HOME/probe-calls" ]]
+    [[ ! -e "$HOME/.local/bin/nvim" ]]
+  )
+done
 printf 'Actual-section external, modified, and unverifiable preservation passed\n'

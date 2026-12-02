@@ -38,9 +38,21 @@ printf '%s\n' "$key" >>"$MOCK_CURL_STATE/requests"
 case "$key" in
   primary) cp "$MOCK_CURL_STATE/primary" "$dest" ;;
   manifest-asset) cp "$MOCK_CURL_STATE/manifest-payload" "$dest" ;;
+  bad-manifest-asset) cp "$MOCK_CURL_STATE/manifest-payload" "$dest" ;;
   checksums.txt)
     hash="$(sha256sum "$MOCK_CURL_STATE/manifest-payload" | awk '{print $1}')"
     printf '%s  manifest-asset\n' "$hash" >"$dest"
+    ;;
+  bad-checksums.txt)
+    mode="$(cat "$MOCK_CURL_STATE/bad-checksums-mode")"
+    case "$mode" in
+      poison) printf '%064d  bad-manifest-asset\n' 0 >"$dest" ;;
+      empty) printf 'not-a-valid-checksum\n' >"$dest" ;;
+      good)
+        hash="$(sha256sum "$MOCK_CURL_STATE/manifest-payload" | awk '{print $1}')"
+        printf '%s  bad-manifest-asset\n' "$hash" >"$dest"
+        ;;
+    esac
     ;;
   concurrent)
     sleep 1
@@ -224,5 +236,50 @@ if "$DOTFILES_DIR/scripts/download-cache.sh" prune invalid >/dev/null 2>&1; then
   exit 1
 fi
 "$DOTFILES_DIR/scripts/download-cache.sh" status | grep -Fq "Cache: $DOTFILES_DOWNLOAD_CACHE_DIR"
+
+# Poisoned or invalid verification manifests must be discarded on checksum failure so retries recover.
+bad_key="$(printf '%s' https://example.invalid/bad-checksums.txt | sha256sum | awk '{print $1}')"
+for bad_mode in poison empty; do
+  printf '%s\n' "$bad_mode" >"$MOCK_STATE/bad-checksums-mode"
+  if download_verified https://example.invalid/bad-manifest-asset "$TMP_ROOT/bad-$bad_mode" \
+    https://example.invalid/bad-checksums.txt bad-manifest-asset >/dev/null 2>&1; then
+    printf 'Verification accepted %s manifest\n' "$bad_mode" >&2
+    exit 1
+  fi
+  [[ ! -e "$DOTFILES_DOWNLOAD_CACHE_DIR/verification/$bad_key" ]]
+  [[ ! -e "$DOTFILES_DOWNLOAD_CACHE_DIR/verification/$bad_key.sha256" ]]
+  printf 'good\n' >"$MOCK_STATE/bad-checksums-mode"
+  download_verified https://example.invalid/bad-manifest-asset "$TMP_ROOT/good-$bad_mode" \
+    https://example.invalid/bad-checksums.txt bad-manifest-asset >/dev/null
+  cmp "$MOCK_STATE/manifest-payload" "$TMP_ROOT/good-$bad_mode"
+  rm -f "$DOTFILES_DOWNLOAD_CACHE_DIR/verification/$bad_key" \
+    "$DOTFILES_DOWNLOAD_CACHE_DIR/verification/$bad_key.sha256"
+done
+
+# Uncached direct verification failures also discard poisoned verification material.
+printf 'poison\n' >"$MOCK_STATE/bad-checksums-mode"
+download_verification_material https://example.invalid/bad-checksums.txt "$TMP_ROOT/poison-cached"
+[[ -f "$DOTFILES_DOWNLOAD_CACHE_DIR/verification/$bad_key" ]]
+if DOTFILES_DOWNLOAD_CACHE=0 download_verified https://example.invalid/bad-manifest-asset "$TMP_ROOT/direct-bad" \
+  https://example.invalid/bad-checksums.txt bad-manifest-asset >/dev/null 2>&1; then
+  printf 'Direct verification accepted poisoned manifest\n' >&2
+  exit 1
+fi
+[[ ! -e "$DOTFILES_DOWNLOAD_CACHE_DIR/verification/$bad_key" ]]
+
+# checksum_for_asset must match regex metacharacters literally.
+cat >"$TMP_ROOT/meta-sums.txt" <<'EOF'
+# comment line
+0000000000000000000000000000000000000000000000000000000000000001  other-tool+1.0.tar.gz
+1111111111111111111111111111111111111111111111111111111111111111  toolX1X0.tar.gz
+2222222222222222222222222222222222222222222222222222222222222222 *tool.1.0.tar.gz
+3333333333333333333333333333333333333333333333333333333333333333  ./sub/tool+1.0.tar.gz
+4444444444444444444444444444444444444444444444444444444444444444  tool[amd64](1).tar.gz
+EOF
+sed -i 's/$/\r/' "$TMP_ROOT/meta-sums.txt"
+[[ "$(checksum_for_asset "$TMP_ROOT/meta-sums.txt" 'tool.1.0.tar.gz')" == '2222222222222222222222222222222222222222222222222222222222222222' ]]
+[[ "$(checksum_for_asset "$TMP_ROOT/meta-sums.txt" 'tool+1.0.tar.gz')" == '3333333333333333333333333333333333333333333333333333333333333333' ]]
+[[ "$(checksum_for_asset "$TMP_ROOT/meta-sums.txt" 'tool[amd64](1).tar.gz')" == '4444444444444444444444444444444444444444444444444444444444444444' ]]
+[[ -z "$(checksum_for_asset "$TMP_ROOT/meta-sums.txt" 'tool(1).tar.gz')" ]]
 
 printf 'Verified download cache test passed\n'
