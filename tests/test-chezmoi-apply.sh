@@ -93,8 +93,10 @@ EOF
 
   if [[ "$is_wsl" == true ]]; then
     test ! -e "$HOME/.config/kitty"
+    test ! -e "$HOME/.config/ghostty"
   else
     test -f "$HOME/.config/kitty/kitty.conf"
+    test -f "$HOME/.config/ghostty/config.ghostty"
   fi
 
   echo "chezmoi apply fixture passed ($profile)"

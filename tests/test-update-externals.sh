@@ -33,7 +33,7 @@ entries = re.findall(
     updater_text,
     flags=re.MULTILINE,
 )
-assert len(entries) == 11, entries
+assert len(entries) == 10, entries
 
 
 def copy_repo(dest: Path) -> Path:

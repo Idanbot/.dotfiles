@@ -24,6 +24,7 @@ docs/
 {{ if .is_wsl }}
 # Skip desktop/GUI configs on WSL
 .config/kitty/
+.config/ghostty/
 {{ end }}
 
 # Preserve local shell history, completion caches, and interactive session state.

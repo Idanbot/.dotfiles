@@ -21,7 +21,7 @@ forget_install tmuxp
 record_install tmuxp "$TMUXP_VERSION" uvx "tmuxp==$TMUXP_VERSION"
 log_success "tmuxp $TMUXP_VERSION is available through uvx"
 
-for plugin in tpm tmux-prefix-highlight tmux-resurrect tmux-continuum tmux-battery; do
+for plugin in tpm tmux-prefix-highlight tmux-resurrect tmux-continuum; do
   if [[ -d "$HOME/.tmux/plugins/$plugin" ]]; then
     log_skip "$plugin is managed by checksum-pinned chezmoi externals"
   else

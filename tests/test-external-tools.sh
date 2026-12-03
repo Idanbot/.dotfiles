@@ -46,7 +46,6 @@ for target in \
   .tmux/plugins/tmux-prefix-highlight/prefix_highlight.tmux \
   .tmux/plugins/tmux-resurrect/resurrect.tmux \
   .tmux/plugins/tmux-continuum/continuum.tmux \
-  .tmux/plugins/tmux-battery/battery.tmux \
   .fzf/install; do
   [[ -f "$TMP_ROOT/destination/$target" ]] || {
     printf 'External target is missing: %s\n' "$target" >&2

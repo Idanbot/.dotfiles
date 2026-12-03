@@ -72,7 +72,6 @@ Generated from tmux, Kitty, and zsh config. Regenerate with:
 | reload | `"source ~/.zshrc"` |
 | reload-bash | `"source ~/.bashrc"` |
 | fd | `"fdfind"` |
-| rg | `"rg --pretty --column --line-number"` |
 | vlg | `valgrind --leak-check=yes --track-origins=yes` |
 | cpfile | `xclip -selection clipboard <` |
 | gd | `gcc -ansi -pedantic-errors -Wall -Wextra -g` |
@@ -85,6 +84,6 @@ Generated from tmux, Kitty, and zsh config. Regenerate with:
 | cheat | `"curl -s https://cht.sh/"` |
 | dotfiles-doctor | `dot doctor` |
 | explorer | `"explorer.exe"` |
-| cbcopy | `"clip.exe"` |
-| cbpaste | `"powershell.exe -NoProfile -Command Get-Clipboard"` |
+| cbcopy | `"/mnt/c/Windows/System32/clip.exe"` |
+| cbpaste | `"/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe -NoProfile -Command Get-Clipboard"` |
 | cctx | `cloud-context` |

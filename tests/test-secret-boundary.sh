@@ -10,6 +10,9 @@ DOTFILES_DIR="${1:-$(cd "$(dirname "$0")/.." && pwd)}"
   \( -name 'encrypted_*' -o -name 'id_rsa' -o -name 'id_ed25519' -o -name 'key.txt' -o -name '*.kubeconfig' \) -print | grep -q .
 ! grep -R -E 'AKIA[0-9A-Z]{16}|-----BEGIN (OPENSSH|RSA|EC|PGP) PRIVATE KEY-----' \
   "$DOTFILES_DIR" --exclude-dir=.git --exclude='test-secret-boundary.sh' | grep -q .
+! grep -Eq '^[[:space:]]*\[gcloud\.project_aliases\]' "$DOTFILES_DIR/dot_config/starship.toml"
+! grep -R -i -E 'idan-gcp|idan-pca' \
+  "$DOTFILES_DIR" --exclude-dir=.git --exclude='test-secret-boundary.sh' | grep -q .
 
 for forbidden in \
   private_dot_aws private_dot_kube private_dot_gnupg encrypted_dot_ssh \

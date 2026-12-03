@@ -128,7 +128,10 @@ for expected in \
 done
 
 printf '\n== pinned tmux plugins ==\n'
-for plugin in tpm tmux-prefix-highlight tmux-resurrect tmux-continuum tmux-battery; do
+assert_absent "$TMUX_CONFIG" 'tmux-battery' 'removed unused tmux-battery plugin'
+assert_absent "$TMUX_CONFIG" '@batt_icon_' 'removed blank tmux-battery icon settings'
+assert_absent "$EXTERNALS" '".tmux/plugins/tmux-battery":' 'removed unused tmux-battery chezmoi external'
+for plugin in tpm tmux-prefix-highlight tmux-resurrect tmux-continuum; do
   target=".tmux/plugins/$plugin"
   assert_contains "$EXTERNALS" "\"$target\":" "$plugin has a chezmoi external"
   if yq -e ".\"$target\".checksum.sha256 | test(\"^[0-9a-f]{64}$\")" "$EXTERNALS" >/dev/null; then

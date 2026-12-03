@@ -33,6 +33,7 @@ class FileAssetTests(unittest.TestCase):
             "CALLS": str(self.calls), "THEME_DATA": "verified theme fixture", "NO_COLOR": "1",
         }
         self.btop = self.home / ".config/btop/themes/catppuccin_mocha.theme"
+        self.lazygit = self.home / ".config/lazygit/config.yml"
         self.kitty_theme = self.home / ".config/kitty/themes/catppuccin_mocha.conf"
         self.launcher = self.home / ".local/share/applications/kitty.desktop"
 
@@ -60,7 +61,7 @@ class FileAssetTests(unittest.TestCase):
         body = section[section.index('log_step "Applying'):]
         payload = (env.get("THEME_DATA", self.env["THEME_DATA"]) + "\n").encode()
         digest = hashlib.sha256(payload).hexdigest()
-        body = re.sub(r"^([ \t]*(?:BTOP|KITTY)_SHA)=.*$", rf"\1={digest}", body, flags=re.M)
+        body = re.sub(r"^([ \t]*BTOP_SHA)=.*$", rf"\1={digest}", body, flags=re.M)
         transport = '''
 is_native() { [[ "$NATIVE" == 1 ]]; }
 download() {
@@ -129,12 +130,15 @@ download() {
 
     def test_themes_preserve_external_and_modified_files_without_download(self):
         self.seed(self.btop)
-        self.seed(self.kitty_theme)
+        self.seed(self.lazygit, "gui:\n  custom: true\n")
         self.assert_ok(self.themes())
         self.assertFalse(self.calls.exists())
         self.assertEqual(self.btop.read_text(), "local customization\n")
-        self.assertEqual(self.kitty_theme.read_text(), "local customization\n")
-        self.assertNotIn(str(self.btop), (self.state / "installed.tsv").read_text())
+        self.assertEqual(self.lazygit.read_text(), "gui:\n  custom: true\n")
+        self.assertFalse(self.kitty_theme.exists())
+        ledger = self.state / "installed.tsv"
+        self.assertTrue(not ledger.exists() or str(self.btop) not in ledger.read_text())
+        self.assertTrue(not ledger.exists() or str(self.lazygit) not in ledger.read_text())
         self.assert_ok(self.shell('record_install btop-theme old fixture "$HOME/.config/btop/themes/catppuccin_mocha.theme"'))
         self.btop.write_text("modified after ownership\n")
         before = self.receipts()
@@ -146,16 +150,19 @@ download() {
     def test_themes_publish_verified_updates_and_converge(self):
         self.assert_ok(self.themes())
         self.assertEqual(self.btop.read_text(), "verified theme fixture\n")
-        self.assertEqual(self.kitty_theme.read_text(), "verified theme fixture\n")
-        before = self.btop.stat().st_mtime_ns, self.kitty_theme.stat().st_mtime_ns, self.receipts(), self.calls.read_bytes()
+        self.assertTrue(self.lazygit.is_file())
+        self.assert_ok(self.shell('target_is_owned "$HOME/.config/lazygit/config.yml"'))
+        self.assertFalse(self.kitty_theme.exists())
+        self.assertEqual(len(self.calls.read_text().splitlines()), 1)
+        before = self.btop.stat().st_mtime_ns, self.lazygit.read_bytes(), self.receipts(), self.calls.read_bytes()
         self.assert_ok(self.themes())
-        self.assertEqual((self.btop.stat().st_mtime_ns, self.kitty_theme.stat().st_mtime_ns, self.receipts(), self.calls.read_bytes()), before)
+        self.assertEqual((self.btop.stat().st_mtime_ns, self.lazygit.read_bytes(), self.receipts(), self.calls.read_bytes()), before)
         self.assert_ok(self.themes(THEME_DATA="updated verified fixture"))
         self.assertEqual(self.btop.read_text(), "updated verified fixture\n")
 
     def test_theme_failures_leave_owned_files_and_receipts_intact(self):
         self.assert_ok(self.themes())
-        before = self.btop.read_bytes(), self.kitty_theme.read_bytes(), self.receipts()
+        before = self.btop.read_bytes(), self.lazygit.read_bytes(), self.receipts()
         for failure in ("download", "checksum", "receipt"):
             with self.subTest(failure=failure):
                 result = self.themes(
@@ -164,23 +171,32 @@ download() {
                     CORRUPT_DOWNLOAD=str(int(failure == "checksum")),
                 )
                 self.assertNotEqual(result.returncode, 0)
-                self.assertEqual((self.btop.read_bytes(), self.kitty_theme.read_bytes(), self.receipts()), before)
+                self.assertEqual((self.btop.read_bytes(), self.lazygit.read_bytes(), self.receipts()), before)
 
     def test_themes_preserve_nonregular_and_redirected_destinations(self):
         external = self.home / "external-themes"
         external.mkdir()
         self.btop.parent.parent.mkdir(parents=True)
         self.btop.parent.symlink_to(external, target_is_directory=True)
-        self.kitty_theme.parent.mkdir(parents=True)
-        os.mkfifo(self.kitty_theme)
+        self.lazygit.parent.mkdir(parents=True)
+        self.lazygit.symlink_to(external / "dangling-lazygit.yml")
         self.assert_ok(self.themes())
         self.assertFalse(self.calls.exists())
+        self.assertTrue(self.lazygit.is_symlink())
+        self.assertEqual(list(external.iterdir()), [])
+        self.lazygit.unlink()
+        self.lazygit.parent.rmdir()
+        self.lazygit.parent.symlink_to(external, target_is_directory=True)
+        self.assert_ok(self.themes())
         self.assertEqual(list(external.iterdir()), [])
 
-    def test_wsl_theme_branch_omits_kitty(self):
-        self.assert_ok(self.themes(NATIVE="0"))
-        self.assertTrue(self.btop.is_file())
-        self.assertFalse(self.kitty_theme.exists())
+    def test_native_and_wsl_themes_omit_unused_kitty_download(self):
+        for native in ("1", "0"):
+            with self.subTest(native=native):
+                self.assert_ok(self.themes(NATIVE=native))
+                self.assertTrue(self.btop.is_file())
+                self.assertTrue(self.lazygit.is_file())
+                self.assertFalse(self.kitty_theme.exists())
         self.assertEqual(len(self.calls.read_text().splitlines()), 1)
 
     def test_legacy_theme_without_stamp_is_not_adopted(self):

@@ -181,6 +181,70 @@ EOF
   external_before="$(sha256sum "$TMP_HOME/external.zwc")"
   HOME="$TMP_HOME" ZDOTDIR="$TMP_HOME" zsh -dfi -c 'source "$HOME/.zshrc"'
   [[ -L "$TMP_HOME/.zshrc.zwc" && "$(sha256sum "$TMP_HOME/external.zwc")" == "$external_before" ]]
+  env_home="$TMP_HOME/contracts"
+  mkdir -p "$env_home/.oh-my-zsh" "$env_home/.ssh" "$env_home/bin" "$env_home/kitty-bin"
+  printf '# test stub\n' >"$env_home/.oh-my-zsh/oh-my-zsh.sh"
+  render_template "$DOTFILES_DIR/dot_zshrc.tmpl" "$env_home/native.zshrc" false
+  render_template "$DOTFILES_DIR/dot_zshrc.tmpl" "$env_home/wsl.zshrc" true
+  cat >"$env_home/.ssh/config" <<'EOF'
+Host alpha beta # inline comment
+  HostName 10.0.0.1
+Host *
+  User all
+Host !deny
+EOF
+  cat >"$env_home/.ssh/config.local" <<'EOF'
+Host gamma delta
+  HostName 10.0.0.2
+Host=zeta
+Host web-*
+EOF
+  printf 'needle line\n' >"$env_home/sample.txt"
+  cat >"$env_home/bin/rg" <<'EOF'
+#!/usr/bin/env bash
+for arg in "$@"; do
+  if [[ "$arg" == --pretty ]]; then
+    printf '\033[31m--pretty\033[0m\n'
+  fi
+done
+printf 'plain-rg-match\n'
+EOF
+  printf '#!/bin/sh\nexit 0\n' >"$env_home/kitty-bin/kitty"
+  chmod +x "$env_home/bin/rg" "$env_home/kitty-bin/kitty"
+
+  HOME="$env_home" ZDOTDIR="$env_home" PATH="$env_home/bin:/bin" env -u KITTY_WINDOW_ID \
+    zsh -df -c '
+      set -e
+      source "$HOME/native.zshrc"
+      [[ "$DISABLE_AUTO_UPDATE" == true && "$DISABLE_UPDATE_PROMPT" == true ]]
+      [[ "${options[sharehistory]}" == on && "${options[incappendhistory]}" == off ]]
+      [[ "$FZF_DEFAULT_OPTS" != *"kitty +kitten icat --clear"* ]]
+      [[ "${plugins[-1]}" == zsh-syntax-highlighting && "${plugins[-2]}" == zsh-autosuggestions ]]
+      (( ${plugins[(Ie)terraform]} == 0 && ${plugins[(Ie)kubectl]} == 0 && ${plugins[(Ie)minikube]} == 0 ))
+      [[ -z "${aliases[rg]:-}" ]]
+      rg_out="$(rg needle "$HOME/sample.txt" | cat)"
+      [[ "$rg_out" == "plain-rg-match" ]]
+      hosts="$("_fssh_hosts" | paste -sd, -)"
+      [[ "$hosts" == "alpha,beta,gamma,delta,zeta" ]]
+    '
+
+  HOME="$env_home" ZDOTDIR="$env_home" KITTY_WINDOW_ID=1 \
+    PATH="$env_home/bin:$env_home/kitty-bin:/bin" \
+    zsh -df -c '
+      set -e
+      source "$HOME/native.zshrc"
+      [[ "$FZF_DEFAULT_OPTS" == *"kitty +kitten icat --clear"* ]]
+    '
+
+  HOME="$env_home" ZDOTDIR="$env_home" KITTY_WINDOW_ID=1 \
+    PATH="$env_home/kitty-bin:/mnt/c/Windows/System32:/mnt/c/Windows/System32/WindowsPowerShell/v1.0:/usr/bin:/bin" \
+    zsh -df -c '
+      set -e
+      source "$HOME/wsl.zshrc"
+      [[ "${aliases[cbcopy]}" == "/mnt/c/Windows/System32/clip.exe" ]]
+      [[ "${aliases[cbpaste]}" == "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe -NoProfile -Command Get-Clipboard" ]]
+      [[ "$FZF_DEFAULT_OPTS" != *"kitty +kitten icat --clear"* ]]
+    '
 else
   echo "zsh not installed; skipping zsh startup"
 fi

@@ -136,24 +136,8 @@ set -g @prefix_highlight_show_sync_mode 'on'
 # LEFT: session name + host/current path + prefix/copy/sync indicator
 set -g status-left '#[fg=#89b4fa,bg=default,bold] #S #[fg=#585b70]| #[fg=#a6e3a1]#H#[fg=#6c7086]:#{b:pane_current_path} #{prefix_highlight}'
 
-{{ if not .is_wsl }}
-# BATTERY ICONS (native only)
-set -g @batt_icon_charge_tier8 " "
-set -g @batt_icon_charge_tier7 " "
-set -g @batt_icon_charge_tier6 " "
-set -g @batt_icon_charge_tier5 " "
-set -g @batt_icon_charge_tier4 " "
-set -g @batt_icon_charge_tier3 " "
-set -g @batt_icon_charge_tier2 " "
-set -g @batt_icon_charge_tier1 " "
-set -g @batt_icon_status_charging " "
-
 # RIGHT: kube context and time
 set -g status-right '#[fg=#6c7086]#(~/.local/bin/tmux-kube-status) #[fg=#585b70]%H:%M '
-{{ else }}
-# RIGHT: kube context and time
-set -g status-right '#[fg=#6c7086]#(~/.local/bin/tmux-kube-status) #[fg=#585b70]%H:%M '
-{{ end }}
 
 ##### ============================================
 ##### 4. PLUGINS
@@ -163,9 +147,6 @@ set-environment -g TMUX_PLUGIN_MANAGER_PATH "$HOME/.tmux/plugins/"
 set -g @plugin 'tmux-plugins/tmux-prefix-highlight'
 set -g @plugin 'tmux-plugins/tmux-resurrect'
 set -g @plugin 'tmux-plugins/tmux-continuum'
-{{ if not .is_wsl }}
-set -g @plugin 'tmux-plugins/tmux-battery'
-{{ end }}
 
 # Resurrect Settings
 set -g @resurrect-strategy-nvim 'session'

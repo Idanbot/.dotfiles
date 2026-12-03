@@ -87,4 +87,25 @@ done
   activate_node_paths
   [[ "$(path-fixture)" == deliberate ]]
 )
+
+# Bash login/interactive startup includes ~/.fzf/bin without duplicating it, and Zsh drops stale eza FPATH.
+! grep -Fq 'Scripts/eza/completions/zsh' "$DOTFILES_DIR/dot_zshrc.tmpl"
+mkdir -p "$temporary/bash-home/.fzf/bin"
+cp "$DOTFILES_DIR/dot_profile" "$temporary/bash-home/.profile"
+cp "$DOTFILES_DIR/dot_bashrc" "$temporary/bash-home/.bashrc"
+printf '#!/bin/sh\necho mock-fzf\n' >"$temporary/bash-home/.fzf/bin/fzf"
+chmod +x "$temporary/bash-home/.fzf/bin/fzf"
+HOME="$temporary/bash-home" PATH="/usr/bin:/bin" sh -c '
+  . "$HOME/.profile"
+  [ "$(command -v fzf)" = "$HOME/.fzf/bin/fzf" ]
+'
+fzf_count="$(
+  HOME="$temporary/bash-home" PATH="/usr/bin:/bin" bash -i -c '
+    [[ "$(command -v fzf)" == "$HOME/.fzf/bin/fzf" ]] || exit 1
+    source "$HOME/.bashrc"
+    printf "%s\n" "$PATH" | tr ":" "\n" | grep -Fxc "$HOME/.fzf/bin"
+  ' 2>/dev/null
+)"
+[[ "$fzf_count" == 1 ]]
+
 printf 'Shell PATH and optional mise tests passed\n'

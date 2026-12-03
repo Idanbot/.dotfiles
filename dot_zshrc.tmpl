@@ -52,73 +52,55 @@ done
 # Path to your Oh My Zsh installation.
 export ZSH="$HOME/.oh-my-zsh"
 
-{{- if .is_wsl }}
-# WSL: chezmoi manages ~/.oh-my-zsh as a plain archive — there is no .git dir.
+# chezmoi manages ~/.oh-my-zsh as a plain archive — there is no .git dir.
 # OMZ's built-in updater attempts git fetch/merge anyway (finding a stale .git
 # from a prior manual install), corrupting the index (scorecard.yml etc.).
 # chezmoi handles updates via refreshPeriod in .chezmoiexternal.yaml instead.
 DISABLE_AUTO_UPDATE=true
 DISABLE_UPDATE_PROMPT=true
-{{- end }}
 
 # History
 HIST_STAMPS="mm-dd-yyyy-%T"
 HISTFILE="$HOME/.zsh_history"
 HISTSIZE=100000
 SAVEHIST=100000
-setopt APPEND_HISTORY INC_APPEND_HISTORY SHARE_HISTORY HIST_IGNORE_DUPS HIST_REDUCE_BLANKS
+setopt APPEND_HISTORY SHARE_HISTORY HIST_IGNORE_DUPS HIST_REDUCE_BLANKS
 
 ZSH_AUTOSUGGEST_HIGHLIGHT_STYLE='fg=249'
 
 plugins=(
-  # System / OS helpers
-  ubuntu
-  systemd
-  systemadmin
-{{ if not .is_wsl }}
-  kitty
-{{ end }}
-
-  # Core tools
+  # Core shell & UX
   gitfast
   ssh
-  web-search
-  nmap
-  aws
-
-  # Container & Cloud tooling
-  docker
-  docker-compose
-  podman
-  kubectl
-  minikube
-  helm
-  terraform
-  ansible
-
-  # Languages & frameworks
-  python
-  npm
-  golang
-  spring
-
-  # Utilities
   fzf-tab
   you-should-use
-  jsontools
-  vscode
-
-  # Aesthetics & UX (load last for compatibility)
   colored-man-pages
-  colorize
-  zsh-autosuggestions
-  zsh-syntax-highlighting
-
   my-functions
 )
-if (( $+commands[tmux] )); then
-  plugins+=(tmux)
-fi
+# Gate optional tool plugins on installed commands to avoid startup bloat.
+(( $+commands[apt] )) && plugins+=(ubuntu)
+(( $+commands[systemctl] )) && [[ -d /run/systemd/system ]] && plugins+=(systemd)
+{{ if not .is_wsl }}
+(( $+commands[kitty] )) && plugins+=(kitty)
+{{ end }}
+(( $+commands[docker] )) && plugins+=(docker)
+(( $+commands[docker-compose] )) && plugins+=(docker-compose)
+(( $+commands[podman] )) && plugins+=(podman)
+(( $+commands[kubectl] )) && plugins+=(kubectl)
+(( $+commands[minikube] )) && plugins+=(minikube)
+(( $+commands[helm] )) && plugins+=(helm)
+(( $+commands[terraform] )) && plugins+=(terraform)
+(( $+commands[ansible] )) && plugins+=(ansible)
+(( $+commands[python3] )) && plugins+=(python)
+(( $+commands[npm] )) && plugins+=(npm)
+(( $+commands[go] )) && plugins+=(golang)
+(( $+commands[code] )) && plugins+=(vscode)
+(( $+commands[tmux] )) && plugins+=(tmux)
+# Load syntax highlighting last for compatibility.
+plugins+=(
+  zsh-autosuggestions
+  zsh-syntax-highlighting
+)
 
 # User-local generated completions must be visible before Oh My Zsh runs compinit.
 [[ -d "$HOME/.zfunc" ]] && fpath=("$HOME/.zfunc" $fpath)
@@ -240,11 +222,15 @@ export FZF_DEFAULT_OPTS="
   --color=marker:#a6e3a1,spinner:#f5c2e7,header:#94e2d5
   --preview '~/.local/bin/fzf-preview.sh {}'
   --preview-window=right,60%,wrap
+"
 {{ if not .is_wsl }}
+if [[ -n "${KITTY_WINDOW_ID:-}" ]] && command -v kitty >/dev/null 2>&1; then
+  FZF_DEFAULT_OPTS+="
   --bind 'start:execute-silent(kitty +kitten icat --clear >/dev/tty 2>/dev/null)'
   --bind 'end:execute-silent(kitty +kitten icat --clear >/dev/tty 2>/dev/null)'
-{{ end }}
 "
+fi
+{{ end }}
 
 # Convert Zsh prompt escapes to ANSI so fzf shows real colors
 zstyle ':fzf-tab:*' ansi true
@@ -269,7 +255,6 @@ alias c="clear"
 alias reload="source ~/.zshrc"
 alias reload-bash="source ~/.bashrc"
 alias fd="fdfind"
-alias rg="rg --pretty --column --line-number"
 alias vlg='valgrind --leak-check=yes --track-origins=yes'
 alias cpfile='xclip -selection clipboard <'
 alias gd='gcc -ansi -pedantic-errors -Wall -Wextra -g'
@@ -281,6 +266,15 @@ alias tm='dot-workspace'
 alias ytmp4='yt-dlp -f "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best"'
 alias cheat="curl -s https://cht.sh/"
 alias dotfiles-doctor='dot doctor'
+
+# Keep piped/redirected ripgrep output plain so scripts never receive ANSI codes.
+rg() {
+  if [[ -t 1 ]]; then
+    command rg --smart-case --column --line-number "$@"
+  else
+    command rg --smart-case "$@"
+  fi
+}
 
 # Interactive Git & SSH Helpers
 gcb() {
@@ -299,9 +293,31 @@ gco() {
   fi
 }
 
+_fssh_hosts() {
+  local config line rest token
+  local -a files=("$HOME/.ssh/config" "$HOME/.ssh/config.local")
+  local -A seen
+  for config in "${files[@]}"; do
+    [[ -r "$config" ]] || continue
+    while IFS= read -r line || [[ -n "$line" ]]; do
+      line="${line%$'\r'}"
+      line="${line%%#*}"
+      if [[ "$line" =~ '^[[:space:]]*[Hh][Oo][Ss][Tt]([[:space:]]+|=)(.+)$' ]]; then
+        rest="${match[2]}"
+        for token in ${=rest}; do
+          [[ "$token" == *[*?!]* ]] && continue
+          (( ${+seen[$token]} )) && continue
+          seen[$token]=1
+          printf '%s\n' "$token"
+        done
+      fi
+    done <"$config"
+  done
+}
+
 fssh() {
   local host
-  host=$(grep -i '^host ' ~/.ssh/config 2>/dev/null | awk '{print $2}' | grep -v '*' | fzf --height=40% --reverse)
+  host="$(_fssh_hosts | fzf --height=40% --reverse)"
   if [[ -n "$host" ]]; then
     ssh "$host"
   fi
@@ -310,8 +326,8 @@ fssh() {
 {{- if .is_wsl }}
 # Windows Interoperability
 alias explorer="explorer.exe"
-alias cbcopy="clip.exe"
-alias cbpaste="powershell.exe -NoProfile -Command Get-Clipboard"
+alias cbcopy="/mnt/c/Windows/System32/clip.exe"
+alias cbpaste="/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe -NoProfile -Command Get-Clipboard"
 {{- end }}
 
 # Tmux ThePrimeagen Sessioner magic
@@ -394,8 +410,6 @@ fi
 export CARGO_HOME=$HOME/.cargo
 
 export BAT_THEME=ansi
-
-export FPATH="$HOME/Scripts/eza/completions/zsh:$FPATH"
 
 [ -f ~/.fzf.zsh ] && source ~/.fzf.zsh
 

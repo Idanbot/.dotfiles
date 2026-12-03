@@ -211,7 +211,6 @@ update_entry .tmux/plugins/tpm tmux-plugins/tpm release
 update_entry .tmux/plugins/tmux-prefix-highlight tmux-plugins/tmux-prefix-highlight commit
 update_entry .tmux/plugins/tmux-resurrect tmux-plugins/tmux-resurrect commit
 update_entry .tmux/plugins/tmux-continuum tmux-plugins/tmux-continuum commit
-update_entry .tmux/plugins/tmux-battery tmux-plugins/tmux-battery commit
 update_entry .fzf junegunn/fzf release
 
 externals_changed=false

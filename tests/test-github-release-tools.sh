@@ -224,9 +224,10 @@ DOTFILES_WSL=false bash "$DOTFILES_DIR/.chezmoiscripts/run_once_13-apply-catppuc
 for target in \
   "$HOME/.local/share/applications/kitty.desktop" \
   "$HOME/.config/btop/themes/catppuccin_mocha.theme" \
-  "$HOME/.config/kitty/themes/catppuccin_mocha.conf"; do
+  "$HOME/.config/lazygit/config.yml"; do
   target_is_owned "$target"
 done
+[[ ! -e "$HOME/.config/kitty/themes/catppuccin_mocha.conf" ]]
 asset_receipts="$(managed_target_digest "$DOTFILES_STATE_DIR/installed.tsv")"
 DOTFILES_WSL=false bash "$DOTFILES_DIR/scripts/install-kitty.sh"
 DOTFILES_WSL=false bash "$DOTFILES_DIR/.chezmoiscripts/run_once_13-apply-catppuccin-theme.sh.tmpl"

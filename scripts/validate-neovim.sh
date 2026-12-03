@@ -40,7 +40,12 @@ case "$MODE" in
     NVIM_APPNAME=nvim nvim --headless +qa
     ;;
   sync)
-    NVIM_APPNAME=nvim nvim --headless '+Lazy! sync' +qa
+    lock_before="$(sha256sum "$LOCK")"
+    NVIM_APPNAME=nvim nvim --headless '+Lazy! restore' +qa
+    if [[ "$(sha256sum "$LOCK")" != "$lock_before" ]]; then
+      printf 'Neovim restore modified %s\n' "$LOCK" >&2
+      exit 1
+    fi
     NVIM_APPNAME=nvim nvim --headless +qa
     ;;
 esac

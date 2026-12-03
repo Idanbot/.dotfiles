@@ -2,11 +2,13 @@
 {{- $email := promptStringOnce . "email" "Git email" "botbolidan@gmail.com" -}}
 {{- $sessionizerDirs := promptStringOnce . "sessionizer_dirs" "tmux-sessionizer search dirs (space-separated)" "~/Code ~/Scripts ~/Education" -}}
 
+{{- $wslOverride := env "DOTFILES_WSL" -}}
 {{- $isWsl := false -}}
-{{- if eq (env "DOTFILES_WSL") "true" -}}
+{{- if has $wslOverride (list "true" "1" "yes") -}}
 {{-   $isWsl = true -}}
-{{- end -}}
-{{- if eq .chezmoi.os "linux" -}}
+{{- else if has $wslOverride (list "false" "0" "no") -}}
+{{-   $isWsl = false -}}
+{{- else if eq .chezmoi.os "linux" -}}
 {{-   if (.chezmoi.kernel.osrelease | lower | contains "microsoft") -}}
 {{-     $isWsl = true -}}
 {{-   end -}}

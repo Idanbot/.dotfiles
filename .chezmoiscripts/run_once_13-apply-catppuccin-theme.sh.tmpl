@@ -15,10 +15,15 @@ install_verified_file \
   "$BTOP_THEME" "$BTOP_SHA" btop-theme "$BTOP_COMMIT" github:catppuccin/btop
 
 LAZYGIT_CONFIG="$HOME/.config/lazygit/config.yml"
-if [[ ! -f "$LAZYGIT_CONFIG" ]]; then
-  mkdir -p "$(dirname "$LAZYGIT_CONFIG")"
-  install -m 0600 /dev/null "$LAZYGIT_CONFIG"
-  cat > "$LAZYGIT_CONFIG" <<'EOF'
+install_lazygit_theme() (
+  local destination="$1" tmp=""
+  if [[ -e "$destination" || -L "$destination" ]] || ! managed_file_can_update "$destination"; then
+    log_skip "Existing lazygit config preserved"
+    return 0
+  fi
+  tmp="$(mktemp)" || return 1
+  trap 'rm -f -- "$tmp"' EXIT
+  cat >"$tmp" <<'EOF'
 gui:
   nerdFontsVersion: "3"
   theme:
@@ -29,20 +34,10 @@ gui:
     unstagedChangesColor: ["#f38ba8"]
     defaultFgColor: ["#cdd6f4"]
 EOF
-  record_install lazygit-theme local dotfiles "$LAZYGIT_CONFIG"
+  install_managed_file "$tmp" "$destination" lazygit-theme local dotfiles 600 || return 1
   log_success "lazygit theme created"
-else
-  log_skip "Existing lazygit config preserved"
-fi
+)
+install_lazygit_theme "$LAZYGIT_CONFIG"
 
-if is_native; then
-  KITTY_COMMIT=43098316202b84d6a71f71aaf8360f102f4d3f1a
-  KITTY_SHA=716ac97cd542bae4ff35b53ca980aae4f001e0c4bc59c4fbe003019be20ef9cd
-  KITTY_THEME="$HOME/.config/kitty/themes/catppuccin_mocha.conf"
-  install_verified_file \
-    "https://raw.githubusercontent.com/catppuccin/kitty/${KITTY_COMMIT}/themes/mocha.conf" \
-    "$KITTY_THEME" "$KITTY_SHA" kitty-theme "$KITTY_COMMIT" github:catppuccin/kitty
-fi
-
-log_info "Starship, FZF, tmux, and Neovim themes are repository-managed"
+log_info "Starship, FZF, tmux, Kitty, and Neovim themes are repository-managed"
 print_summary "Catppuccin Mocha Theme"

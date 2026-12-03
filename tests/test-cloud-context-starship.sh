@@ -148,8 +148,39 @@ grep -Fx -- "$FZF_PICK"
 EOF
 chmod +x "$MOCK_BIN/kubectl" "$MOCK_BIN/gcloud" "$MOCK_BIN/aws" "$MOCK_BIN/az" \
   "$MOCK_BIN/fzf"
-ln -s "$SCRIPT" "$MOCK_BIN/cloud-context"
+export MOCK_CLOUD_CONTEXT_REAL="$SCRIPT"
+export MOCK_PROMPT_CALLS="$TMP_ROOT/prompt-calls.log"
+: >"$MOCK_PROMPT_CALLS"
+cat >"$MOCK_BIN/cloud-context" <<'EOF'
+#!/usr/bin/env bash
+if [[ "${1:-}" == prompt ]]; then
+  printf '%s\n' "$*" >>"$MOCK_PROMPT_CALLS"
+fi
+exec "$MOCK_CLOUD_CONTEXT_REAL" "$@"
+EOF
+chmod +x "$MOCK_BIN/cloud-context"
 export PATH="$MOCK_BIN:$PATH"
+
+/usr/bin/python3 - "$STARSHIP_CONFIG" <<'PY'
+import sys
+import tomllib
+from pathlib import Path
+
+config = tomllib.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+assert "project_aliases" not in config.get("gcloud", {}), "personal gcloud project_aliases must be removed"
+git_status = config["git_status"]
+for key in ("conflicted", "ahead", "behind", "diverged", "untracked", "stashed", "modified", "staged", "renamed", "deleted"):
+    assert git_status[key].strip(), f"git_status.{key} is blank"
+for lang in ("nodejs", "python", "golang", "rust", "java"):
+    assert config[lang]["symbol"].strip(), f"{lang}.symbol is blank"
+assert config["hostname"]["ssh_symbol"].strip(), "hostname.ssh_symbol is blank"
+assert config["directory"]["read_only"].strip(), "directory.read_only is blank"
+assert config["git_branch"]["symbol"].strip(), "git_branch.symbol is blank"
+assert config["jobs"]["symbol"].strip(), "jobs.symbol is blank"
+assert config["memory_usage"]["symbol"].strip(), "memory_usage.symbol is blank"
+assert config["custom"]["kubernetes_context"]["when"] is True
+assert config["custom"]["aws_account"]["when"] is True
+PY
 
 PROFILE="$XDG_CONFIG_HOME/dotfiles/cloud-contexts/work.tsv"
 cat >"$PROFILE" <<'EOF'
@@ -174,7 +205,10 @@ sed -n '/^_cloud_context_source_env() {/,/^alias cctx=/p' \
 source "$TMP_ROOT/wrapper.zsh"
 load_context() { cloud-context "$@" >/dev/null; }
 
+: >"$MOCK_PROMPT_CALLS"
 [[ "$(starship prompt --path "$TMP_ROOT" --status 0 --cmd-duration 0)" != *".aws_account"* ]]
+[[ "$(grep -Fxc 'prompt kubectl' "$MOCK_PROMPT_CALLS" || true)" -le 1 ]]
+[[ "$(grep -Fxc 'prompt aws' "$MOCK_PROMPT_CALLS" || true)" -le 1 ]]
 [[ -z "$(render_module custom.kubernetes_context)" ]]
 [[ -z "$(render_module gcloud)" ]]
 [[ -z "$(render_module aws)" ]]
@@ -182,6 +216,11 @@ load_context() { cloud-context "$@" >/dev/null; }
 [[ -z "$(render_module azure)" ]]
 
 load_context --load work
+: >"$MOCK_PROMPT_CALLS"
+loaded_prompt="$(starship prompt --path "$TMP_ROOT" --status 0 --cmd-duration 0)"
+[[ "$loaded_prompt" == *"󱃾 lab"* && "$loaded_prompt" == *123456789012* ]]
+[[ "$(grep -Fxc 'prompt kubectl' "$MOCK_PROMPT_CALLS" || true)" -le 1 ]]
+[[ "$(grep -Fxc 'prompt aws' "$MOCK_PROMPT_CALLS" || true)" -le 1 ]]
 [[ "$(render_module custom.kubernetes_context)" == *"󱃾 lab"* ]]
 [[ "$(render_module custom.kubernetes_context)" == *team-a* ]]
 [[ "$(render_module gcloud)" == *project-123* ]]
