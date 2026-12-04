@@ -74,9 +74,18 @@ case "$2" in
       else
         printf 'Checking MCP server health...\n\n'
       fi
+      if [[ -n "${CLAUDE_NAMESPACED_LINE:-}" ]]; then
+        printf '%b\n' "$CLAUDE_NAMESPACED_LINE"
+      fi
       printf 'keep: keep - Connected\n'
       for server in serena context-mode; do
-        [[ ! -f "$NATIVE_STATE/$agent-$server" ]] || printf '%s: command - Connected\n' "$server"
+        if [[ -f "$NATIVE_STATE/$agent-$server" ]]; then
+          if [[ "${CLAUDE_ANSI_LIST:-0}" == 1 ]]; then
+            printf '\033[32m%s\033[0m: command - Connected\n' "$server"
+          else
+            printf '%s: command - Connected\n' "$server"
+          fi
+        fi
       done
     fi ;;
 esac
@@ -319,6 +328,53 @@ rm "$MOCK_BIN/mv"
 printf '{"mcpServers":"FIXTURE_SENSITIVE_VALUE"}\n' >"$AGY_CONFIG"
 if "$SCRIPT" enable serena --agent agy >"$TMP_ROOT/result" 2>&1; then exit 1; fi
 ! grep -q FIXTURE_SENSITIVE_VALUE "$TMP_ROOT/result"
+
+printf '{"mcpServers":{"keep":{"command":"keep"}}}\n' >"$AGY_CONFIG"
+printf '{"theme":"keep","mcp":{"keep":{"type":"local","command":["keep"]}}}\n' >"$OPENCODE_CONFIG"
+printf '{"mcpServers":{"keep":{"command":"keep"}},"disabledServers":[]}\n' >"$OMP_CONFIG"
+
+# enable all --agent all continues across remaining agents when codex is absent.
+(
+  NO_CODEX_BIN="$TMP_ROOT/no-codex-bin"
+  mkdir -p "$NO_CODEX_BIN"
+  for cmd in claude serena context-mode gojq; do
+    ln -s "$MOCK_BIN/$cmd" "$NO_CODEX_BIN/$cmd"
+  done
+  "$SCRIPT" disable all --agent all >/dev/null
+  if PATH="$NO_CODEX_BIN:/usr/bin:/bin" "$SCRIPT" enable all --agent all >"$TMP_ROOT/enable-partial" 2>&1; then
+    echo 'Missing codex unexpectedly succeeded during enable all' >&2
+    exit 1
+  fi
+  for target_agent in claude agy opencode omp; do
+    grep -Eq "^enabled +serena +$target_agent$" "$TMP_ROOT/enable-partial"
+    grep -Eq "^enabled +context-mode +$target_agent$" "$TMP_ROOT/enable-partial"
+  done
+  gojq -e '.mcp.serena.enabled == true and .mcp["context-mode"].enabled == true' "$OPENCODE_CONFIG" >/dev/null
+  "$SCRIPT" disable all --agent claude,agy,opencode,omp >/dev/null
+)
+
+# Trailing slashes in XDG_CONFIG_HOME succeed while redirected parents stay rejected.
+for trailing in "$XDG_CONFIG_HOME/" "$XDG_CONFIG_HOME///"; do
+  XDG_CONFIG_HOME="$trailing" "$SCRIPT" enable serena --agent opencode >/dev/null
+  XDG_CONFIG_HOME="$trailing" "$SCRIPT" status serena --agent opencode | grep -Eq '^serena[[:space:]]+opencode[[:space:]]+enabled$'
+  XDG_CONFIG_HOME="$trailing" "$SCRIPT" disable serena --agent opencode >/dev/null
+done
+ln -s "$XDG_CONFIG_HOME" "$TMP_ROOT/xdg-symlink"
+if XDG_CONFIG_HOME="$TMP_ROOT/xdg-symlink/" "$SCRIPT" enable serena --agent opencode >/dev/null 2>&1; then
+  echo 'Symlinked XDG_CONFIG_HOME with trailing slash accepted' >&2
+  exit 1
+fi
+rm "$TMP_ROOT/xdg-symlink"
+
+# Claude native_absent parses ANSI-colored and plugin-namespaced entries safely.
+CLAUDE_NAMESPACED_LINE='\033[36mplugin:context7:context7\033[0m: npx -y ctx - Connected' \
+  "$SCRIPT" disable serena --agent claude >/dev/null
+touch "$NATIVE_STATE/claude-serena"
+if CLAUDE_ANSI_LIST=1 RETAIN_SERVER=claude "$SCRIPT" disable serena --agent claude >/dev/null 2>&1; then
+  echo 'ANSI-colored retained claude server reported absent' >&2
+  exit 1
+fi
+rm -f "$NATIVE_STATE/claude-serena"
 
 # Run the real AI section with inert installers and synthetic agent homes.
 /usr/bin/python3 - "$DOTFILES_DIR" "$TMP_ROOT" <<'PY'

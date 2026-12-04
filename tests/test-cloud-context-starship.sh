@@ -122,9 +122,8 @@ other=00000000-0000-0000-0000-000000000002
 case "$*" in
   "account show --query id -o tsv") jq -r '.subscriptions[] | select(.isDefault) | .id' "$HOME/.azure/azureProfile.json" ;;
   "account show --query name -o tsv") jq -r '.subscriptions[] | select(.isDefault) | .name' "$HOME/.azure/azureProfile.json" ;;
-  "account list --query [?id=='$id'].id -o tsv") printf '%s\n' "$id" ;;
-  "account list --query [].[id,name] -o tsv")
-    printf '%s\tEngineering\n%s\tSandbox\n' "$id" "$other"
+  "account list -o json")
+    printf '[{"id":"%s","name":"Engineering"},{"id":"%s","name":"Sandbox"}]\n' "$id" "$other"
     ;;
   "account set --subscription $id")
     printf '{"installationId":"test","subscriptions":[{"id":"%s","name":"Engineering","user":{"name":"test@example.invalid"},"isDefault":true}]}\n' \
@@ -326,3 +325,20 @@ zsh -f -c '
   cloud-context --status >/dev/null
   [[ -z "${AWS_PROFILE:-}" && -z "${AWS_DEFAULT_REGION:-}" ]]
 ' _ "$TMP_ROOT/wrapper.zsh"
+
+# The Bash wrapper drives Starship modules identically to Zsh.
+mv "$MOCK_BIN/kubectl.disabled" "$MOCK_BIN/kubectl"
+sed -n '/^_cloud_context_source_env() {/,/^alias cctx=/p' \
+  "$DOTFILES_DIR/dot_bashrc" >"$TMP_ROOT/wrapper.bash"
+bash --noprofile --norc -c '
+  set -euo pipefail
+  source "$1"
+  cloud-context --load work >/dev/null
+  [[ "$AWS_PROFILE" == work && "$AWS_REGION" == eu-west-1 ]]
+  [[ "$(starship module aws 2>/dev/null)" == *work* ]]
+  cloud-context --test all --yes >/dev/null
+  [[ "$AWS_PROFILE" == cloud-context-test ]]
+  [[ "$(starship module custom.aws_account 2>/dev/null)" == *000000000042* ]]
+  cloud-context --test-clear >/dev/null
+  [[ "$AWS_PROFILE" == work && "$AWS_REGION" == eu-west-1 ]]
+' _ "$TMP_ROOT/wrapper.bash"

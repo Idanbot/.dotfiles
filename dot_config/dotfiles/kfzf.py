@@ -2,6 +2,8 @@
 """Read-only Kubernetes resource picker and Zsh completion backend."""
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
+import contextlib
 import fcntl
 import hashlib
 import json
@@ -12,10 +14,14 @@ import shlex
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from datetime import datetime, timezone
 
 DEFAULT_TYPES = "pods,deployments,statefulsets,services,ingresses"
+RESOURCE_JSONPATH = (
+    'jsonpath={range .items[*]}{.metadata.namespace}{"\\t"}{.metadata.name}{"\\n"}{end}'
+)
 TYPES = [
     "pods",
     "deployments",
@@ -67,10 +73,12 @@ def checked(args):
 class Cache:
     def __init__(self, context, identity):
         self.context, self.identity = context, identity
-        self.root = (
-            Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache"))
-            / "dotfiles/kfzf"
-        )
+        self._thread_lock = threading.Lock()
+        cache_home = os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")
+        base = Path(cache_home).expanduser()
+        if not base.is_absolute():
+            raise CliError("XDG_CACHE_HOME must be an absolute path")
+        self.root = base / "dotfiles/kfzf"
         if self.root.resolve() != self.root.absolute():
             raise CliError("refusing redirected cache directory")
         self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -107,11 +115,21 @@ class Cache:
             pass
         return None
 
+    @contextlib.contextmanager
     def lock(self):
-        fd = os.open(self.root / ".lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
-        stream = os.fdopen(fd, "w")
-        fcntl.flock(stream, fcntl.LOCK_EX)
-        return stream
+        with self._thread_lock:
+            fd = os.open(
+                self.root / ".lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600
+            )
+            stream = os.fdopen(fd, "w")
+            try:
+                fcntl.flock(stream, fcntl.LOCK_EX)
+                try:
+                    yield stream
+                finally:
+                    fcntl.flock(stream, fcntl.LOCK_UN)
+            finally:
+                stream.close()
 
     def get(self, resource, namespace, fetch, refresh=False):
         ttl = (
@@ -126,34 +144,34 @@ class Cache:
         path = self.path(resource, namespace)
         with self.lock():
             data = self.read(path)
-            if (
-                not refresh
-                and data
-                and not data["failed"]
-                and (ttl is None or 0 <= time.time() - data["timestamp"] < ttl)
-            ):
-                return data["items"]
-            try:
-                items = fetch()
-            except CliError as error:
-                if not_found(str(error)):
-                    self.save_failure(path, resource, namespace, data)
-                raise
-            self.save(
-                path,
-                {
-                    "schema": 1,
-                    "context": self.context,
-                    "kubeconfig_identity": self.identity,
-                    "resource_type": resource,
-                    "namespace": namespace,
-                    "timestamp": time.time(),
-                    "fetched_at": datetime.now(timezone.utc).isoformat(),
-                    "failed": False,
-                    "items": items,
-                },
-            )
-            return items
+        if (
+            not refresh
+            and data
+            and not data["failed"]
+            and (ttl is None or 0 <= time.time() - data["timestamp"] < ttl)
+        ):
+            return data["items"]
+        try:
+            items = fetch()
+        except CliError as error:
+            if not_found(str(error)):
+                with self.lock():
+                    self.save_failure(path, resource, namespace, self.read(path))
+            raise
+        record = {
+            "schema": 1,
+            "context": self.context,
+            "kubeconfig_identity": self.identity,
+            "resource_type": resource,
+            "namespace": namespace,
+            "timestamp": time.time(),
+            "fetched_at": datetime.now(timezone.utc).isoformat(),
+            "failed": False,
+            "items": items,
+        }
+        with self.lock():
+            self.save(path, record)
+        return items
 
     def invalidate(self, resource, namespace):
         path = self.path(resource, namespace)
@@ -180,46 +198,65 @@ class Cache:
 
 
 def kubeconfig_identity():
-    paths = os.environ.get("KUBECONFIG", str(Path.home() / ".kube/config")).split(
-        os.pathsep
-    )
+    raw = os.environ.get("KUBECONFIG") or ""
+    paths = [entry for entry in raw.split(os.pathsep) if entry]
+    if not paths:
+        paths = [str(Path.home() / ".kube/config")]
     digest = hashlib.sha256()
-    for name in filter(None, paths):
+    for name in paths:
         path = Path(name).expanduser().absolute()
         digest.update(str(path).encode())
-        try:
-            digest.update(path.read_bytes())
-        except FileNotFoundError:
-            digest.update(b"missing")
+        digest.update(b"\0")
+        if path.is_dir():
+            digest.update(b"directory")
+        else:
+            try:
+                digest.update(path.read_bytes())
+            except FileNotFoundError:
+                digest.update(b"missing")
+            except IsADirectoryError:
+                digest.update(b"directory")
+            except OSError as error:
+                label = error.errno if error.errno is not None else type(error).__name__
+                digest.update(f"unreadable:{label}".encode())
+        digest.update(b"\0")
     return digest.hexdigest()
 
 
 def resources(cache, context, resource, namespace, refresh):
     def fetch():
         scope = ["--namespace", namespace] if namespace else ["--all-namespaces"]
-        payload = json.loads(
-            checked(
-                [
-                    "--context",
-                    context,
-                    "--request-timeout=8s",
-                    "get",
-                    resource,
-                    *scope,
-                    "-o",
-                    "json",
-                ]
-            )
+        output = checked(
+            [
+                "--context",
+                context,
+                "--request-timeout=8s",
+                "get",
+                resource,
+                *scope,
+                "-o",
+                RESOURCE_JSONPATH,
+            ]
         )
         # Never persist object bodies, annotations, environment, or credentials.
-        return [
-            {
-                "name": item["metadata"]["name"],
-                "namespace": item["metadata"].get("namespace") or "_",
-                "type": resource,
-            }
-            for item in payload["items"]
-        ]
+        items = []
+        for line in output.splitlines():
+            if not line:
+                continue
+            if "\t" not in line:
+                raise CliError("unexpected kubectl resource listing format")
+            raw_namespace, raw_name = line.split("\t", 1)
+            item_name = raw_name.strip()
+            if not item_name:
+                raise CliError("unexpected kubectl resource listing format")
+            items.append(
+                {
+                    "name": item_name,
+                    "namespace": raw_namespace.strip() or "_",
+                    "type": resource,
+                }
+            )
+        return items
 
     return cache.get(resource, namespace, fetch, refresh)
 
@@ -323,11 +360,19 @@ def main():
             )
         )
         return 0
-    items = [
-        item
-        for resource in types
-        for item in resources(cache, context, resource, args.namespace, args.refresh)
-    ]
+    if len(types) > 1:
+        with ThreadPoolExecutor(max_workers=min(len(types), 5)) as executor:
+            grouped = list(
+                executor.map(
+                    lambda resource: resources(
+                        cache, context, resource, args.namespace, args.refresh
+                    ),
+                    types,
+                )
+            )
+        items = [item for batch in grouped for item in batch]
+    else:
+        items = resources(cache, context, types[0], args.namespace, args.refresh)
     candidates = [token(item) for item in items]
     if args.complete:
         print("\n".join(candidates))

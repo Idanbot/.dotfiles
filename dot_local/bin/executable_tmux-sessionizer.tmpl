@@ -22,8 +22,22 @@ USAGE
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    -s | --search-root) ROOT_INDEX="${2:-}"; shift 2 ;;
-    --search-root=*) ROOT_INDEX="${1#*=}"; shift ;;
+    -s | --search-root)
+      [[ $# -ge 2 && -n "$2" && "$2" != -* ]] || {
+        printf 'Search root index is required\n' >&2
+        exit 2
+      }
+      ROOT_INDEX="$2"
+      shift 2
+      ;;
+    --search-root=*)
+      ROOT_INDEX="${1#*=}"
+      [[ -n "$ROOT_INDEX" ]] || {
+        printf 'Search root index is required\n' >&2
+        exit 2
+      }
+      shift
+      ;;
     --workspace) AGENT_WORKSPACE=true; shift ;;
     --print) PRINT_ONLY=true; shift ;;
     -h | --help) usage; exit 0 ;;
@@ -36,16 +50,23 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-roots=()
+declared_roots=()
 for root in "${SEARCH_ROOTS[@]}"; do
   root="${root/#\~/$HOME}"
-  [[ -d "$root" ]] && roots+=("$root")
+  declared_roots+=("$root")
 done
 
+roots=()
 if [[ -n "$ROOT_INDEX" ]]; then
   [[ "$ROOT_INDEX" =~ ^[0-9]+$ ]] || { printf 'Search root index must be numeric\n' >&2; exit 2; }
-  [[ "$ROOT_INDEX" -lt "${#roots[@]}" ]] || { printf 'Search root %s is not configured\n' "$ROOT_INDEX" >&2; exit 2; }
-  roots=("${roots[$ROOT_INDEX]}")
+  root_slot=$((10#$ROOT_INDEX))
+  [[ "$root_slot" -lt "${#declared_roots[@]}" ]] || { printf 'Search root %s is not configured\n' "$ROOT_INDEX" >&2; exit 2; }
+  target_root="${declared_roots[$root_slot]}"
+  [[ -d "$target_root" ]] && roots+=("$target_root")
+else
+  for root in "${declared_roots[@]}"; do
+    [[ -d "$root" ]] && roots+=("$root")
+  done
 fi
 
 if [[ -z "$SELECTED" ]]; then

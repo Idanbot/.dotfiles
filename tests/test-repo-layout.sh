@@ -37,7 +37,8 @@ required=(
   tests/test-bootstrap-lock.sh tests/test-json-escape.sh
   .github/workflows/ci-outcome.yml .github/workflows/grouped-upgrades.yml
   .github/workflows/native-vm-e2e.yml
-  dot_local/bin/executable_cloud-context dot_local/bin/executable_agent-mcp dot_local/bin/executable_dot-agent-status
+  dot_local/bin/executable_cloud-context dot_config/dotfiles/cloud_context.py
+  dot_local/bin/executable_agent-mcp dot_local/bin/executable_dot-agent-status
   dot_local/bin/executable_dot-privacy dot_config/dotfiles/privacy.sh dot_config/rtk/config.toml
   dot_local/bin/executable_git-credential-dotfiles
   dot_local/bin/executable_cloudflare-ssh dot_local/bin/executable_ssh-key-load

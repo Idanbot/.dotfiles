@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise kfzf against synthetic native CLI processes, never real clusters."""
 
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -45,7 +46,8 @@ class KfzfTests(unittest.TestCase):
         (self.home / "config").write_text("synthetic-kubeconfig")
         self.mock(
             "kubectl",
-            """import json, os, sys
+            """import json, os, sys, time
+from pathlib import Path
 args = sys.argv[1:]
 with open(os.environ['CALLS'], 'a') as stream:
     stream.write(json.dumps(args) + '\\n')
@@ -62,10 +64,21 @@ elif 'get' in args:
     if os.environ.get('GET_ERROR'):
         print(os.environ['GET_ERROR'], file=sys.stderr)
         sys.exit(1)
+    if 'json' in args:
+        print('unexpected -o json fetch', file=sys.stderr)
+        sys.exit(4)
+    if os.environ.get('GET_STARTED'):
+        Path(os.environ['GET_STARTED']).touch()
+    if os.environ.get('GET_GATE'):
+        deadline = time.monotonic() + 8
+        while not Path(os.environ['GET_GATE']).exists() and time.monotonic() < deadline:
+            time.sleep(0.02)
     kind = args[args.index('get') + 1]
     namespace = args[args.index('--namespace') + 1] if '--namespace' in args else 'default'
-    print(json.dumps({'items': [{'metadata': {'name': 'sample', 'namespace': namespace,
-          'annotations': {'private': 'do-not-cache'}}, 'kind': kind}]}))
+    if kind == 'nodes':
+        print('\\tsample')
+    else:
+        print(f'{namespace}\\tsample')
 else:
     sys.exit(3)
 """,
@@ -357,6 +370,68 @@ if rows:
             except ProcessLookupError:
                 pass
             os.waitpid(pid, 0)
+
+    def test_empty_xdg_cache_home_and_kubeconfig_fallback(self):
+        workdir = self.home / "workdir"
+        workdir.mkdir()
+        kube_dir = self.home / ".kube"
+        kube_dir.mkdir()
+        (kube_dir / "config").write_text("default-kubeconfig")
+        result = subprocess.run(
+            [str(self.bin / "kfzf"), "--complete", "resources", "-t", "pods"],
+            cwd=workdir,
+            env={**self.env, "XDG_CACHE_HOME": "", "KUBECONFIG": ""},
+            text=True,
+            capture_output=True,
+            timeout=20,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "default/pods/sample")
+        self.assertFalse((workdir / "dotfiles").exists())
+        self.assertTrue(list((self.home / ".cache/dotfiles/kfzf").glob("*.json")))
+
+    def test_directory_entry_in_kubeconfig_does_not_crash(self):
+        kube_dir = self.home / "kube-dir"
+        kube_dir.mkdir()
+        result = self.run_cli(
+            "--complete",
+            "resources",
+            "-t",
+            "pods",
+            KUBECONFIG=f"{kube_dir}{os.pathsep}{self.home / 'config'}",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "default/pods/sample")
+
+    def test_flock_not_held_during_kubectl_network_io(self):
+        started = self.home / "kubectl-started"
+        gate = self.home / "kubectl-gate"
+        proc = subprocess.Popen(
+            [str(self.bin / "kfzf"), "--complete", "resources", "-t", "pods"],
+            env={**self.env, "GET_STARTED": str(started), "GET_GATE": str(gate)},
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+        try:
+            deadline = time.monotonic() + 8
+            while not started.exists() and time.monotonic() < deadline:
+                self.assertIsNone(proc.poll())
+                time.sleep(0.02)
+            self.assertTrue(started.exists(), "kubectl did not start in time")
+            lock_path = self.home / "cache/dotfiles/kfzf/.lock"
+            with open(lock_path, "r+") as stream:
+                fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                fcntl.flock(stream, fcntl.LOCK_UN)
+            gate.touch()
+            out, err = proc.communicate(timeout=10)
+            self.assertEqual(proc.returncode, 0, err)
+            self.assertEqual(out.strip(), "default/pods/sample")
+        finally:
+            gate.touch()
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait(timeout=5)
 
 
 if __name__ == "__main__":

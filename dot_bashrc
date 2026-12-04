@@ -111,6 +111,46 @@ if [ -r "$HOME/.config/dotfiles/local.bash" ]; then
   . "$HOME/.config/dotfiles/local.bash"
 fi
 
+# Cloud context profiles use provider-native commands. Shell-local AWS
+# selection and isolated test config roots are local to the invoking shell.
+_cloud_context_source_env() {
+  source "$1"
+}
+cloud-context() {
+  local result=0 handoff_dir session_id
+  if [[ -n "${CLOUD_CONTEXT_SESSION_ID:-}" ]]; then
+    session_id="$CLOUD_CONTEXT_SESSION_ID"
+  else
+    if [[ -z "${_CLOUD_CONTEXT_SESSION_ID:-}" ]]; then
+      if [[ -r /proc/sys/kernel/random/uuid ]]; then
+        IFS= read -r _CLOUD_CONTEXT_SESSION_ID </proc/sys/kernel/random/uuid || true
+      fi
+      if [[ -z "${_CLOUD_CONTEXT_SESSION_ID:-}" ]]; then
+        _CLOUD_CONTEXT_SESSION_ID="shell-$$-${RANDOM:-0}-$(date +%s)"
+      fi
+    fi
+    session_id="$_CLOUD_CONTEXT_SESSION_ID"
+  fi
+  handoff_dir="$(mktemp -d "${TMPDIR:-/tmp}/cloud-context.XXXXXXXX")" || return
+  # An absent per-call output means no shell change, even on success. Never
+  # replay shared state written by another terminal or a previous invocation.
+  CLOUD_CONTEXT_SESSION_ID="$session_id" CLOUD_CONTEXT_ENV_OUTPUT="$handoff_dir/env" \
+    command cloud-context "$@" || result=$?
+  if [[ -r "$handoff_dir/env" ]]; then
+    local env_result=0
+    _cloud_context_source_env "$handoff_dir/env" || env_result=$?
+    (( result != 0 )) || result=$env_result
+  fi
+  rm -rf -- "$handoff_dir"
+  (( result == 0 )) || return "$result"
+  case "${1:-}" in
+    -t | --test)
+      CLOUD_CONTEXT_SESSION_ID="$session_id" command cloud-context --status
+      ;;
+  esac
+}
+alias cctx=cloud-context
+
 if [ "${DOTFILES_ENABLE_ATUIN:-0}" = 1 ] && command -v atuin >/dev/null 2>&1; then
   eval "$(atuin init bash)"
 fi

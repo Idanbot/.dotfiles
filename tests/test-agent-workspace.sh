@@ -188,4 +188,57 @@ for directory in "$HOME/one/api" "$HOME/two/api" "$HOME/a.b" "$HOME/a b" \
 done
 [[ "$(wc -l <"$WORKSPACE_STATE/creates")" -eq 4 ]]
 
+# Missing flag values fail cleanly with exit 2.
+for args in '--backend' '--name' '--agents' '--preset' '--backend=' '--name=' '--agents=' '--preset=' '--name --plan'; do
+  read -r -a argv <<<"$args"
+  set +e
+  "$WORKSPACE" "${argv[@]}" >/dev/null 2>&1
+  flag_status=$?
+  set -e
+  [[ "$flag_status" -eq 2 ]]
+done
+
+# --plan canonicalizes symlinked existing session directories.
+cat >"$HOME/bin/tmux" <<'EOF'
+#!/usr/bin/env bash
+case "$1" in
+  list-windows) printf 'terminal\ncodex\n' ;;
+  display-message) printf '%s\n' "$HOME/api-link" ;;
+  *) exit 99 ;;
+esac
+EOF
+chmod +x "$HOME/bin/tmux"
+symlink_plan="$(env -u TMUX "$WORKSPACE" "$HOME/one/api" --backend tmux --name api --preset review --plan)"
+jq -e '.observation == "available" and .add == ["claude"] and .mutates == false' <<<"$symlink_plan" >/dev/null
+
+# --check validates python3, agent-workspace.yaml, and tmuxp-version.
+mv "$HOME/.config/tmuxp/agent-workspace.yaml" "$HOME/.config/tmuxp/agent-workspace.yaml.bak"
+if env -u TMUX "$WORKSPACE" "$HOME/project with spaces" --backend tmux --agents codex --check >"$HOME/check-out" 2>&1; then
+  echo '--check succeeded with missing agent-workspace.yaml' >&2
+  exit 1
+fi
+grep -Fq '[FAIL] missing workspace template:' "$HOME/check-out"
+mv "$HOME/.config/tmuxp/agent-workspace.yaml.bak" "$HOME/.config/tmuxp/agent-workspace.yaml"
+
+printf 'invalid\n' >"$pin_file"
+if env -u TMUX -u DOTFILES_TMUXP_VERSION "$WORKSPACE" "$HOME/project with spaces" --backend tmux --agents codex --check >"$HOME/check-out" 2>&1; then
+  echo '--check succeeded with invalid tmuxp-version' >&2
+  exit 1
+fi
+grep -Fq '[FAIL] invalid or missing tmuxp version configuration' "$HOME/check-out"
+yq -r '.terminal.tmuxp' "$DOTFILES_DIR/packages.yaml" >"$pin_file"
+
+no_py_bin="$HOME/no-py-bin"
+mkdir -p "$no_py_bin"
+for cmd in basename bash cat chmod cp dirname env grep jq mkdir mktemp readlink rm sha256sum tr yq uvx tmux dot-agent-launch codex timeout; do
+  if target="$(command -v "$cmd" 2>/dev/null)" && [[ "$target" == /* ]]; then
+    ln -sf "$target" "$no_py_bin/$cmd"
+  fi
+done
+if env -u TMUX PATH="$no_py_bin" "$WORKSPACE" "$HOME/project with spaces" --backend tmux --agents codex --check >"$HOME/check-out" 2>&1; then
+  echo '--check succeeded without python3' >&2
+  exit 1
+fi
+grep -Fq '[FAIL] python3 is not installed' "$HOME/check-out"
+
 printf 'Agent workspace test passed\n'

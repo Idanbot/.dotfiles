@@ -41,6 +41,8 @@
           "tests/test-local-review.py",
           "dot_config/dotfiles/cloudflare_ssh.py",
           "tests/test-cloudflare-ssh.py",
+          "dot_config/dotfiles/cloud_context.py",
+          "tests/test-cloud-context.py",
           "dot_config/dotfiles/kfzf.py",
           "tests/test-kfzf.py"
         ]
@@ -358,6 +360,12 @@
           "{root}"
         ]
       ]
+    },
+    {
+      "path": "tests/test-cloud-context.py",
+      "kind": "suite",
+      "suite": "behavior",
+      "invocations": [[]]
     },
     {
       "path": "tests/test-cloud-context.sh",

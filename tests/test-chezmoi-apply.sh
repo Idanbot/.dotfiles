@@ -65,6 +65,8 @@ EOF
   test -x "$HOME/.local/bin/dot-privacy"
   test -f "$HOME/.config/dotfiles/privacy.sh"
   test -f "$HOME/.config/rtk/config.toml"
+  test -x "$HOME/.local/bin/cloud-context"
+  test -f "$HOME/.config/dotfiles/cloud_context.py"
   test -x "$HOME/.local/bin/cloudflare-ssh"
   test -f "$HOME/.config/dotfiles/cloudflare_ssh.py"
   test -x "$HOME/.local/bin/git-credential-dotfiles"

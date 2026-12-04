@@ -1106,8 +1106,8 @@ cloud-context --list
 cloud-context prompt aws --refresh # refresh account after SSO/role changes
 ```
 
-AWS profile selection is shell-local, so the managed Zsh wrapper sources only
-`AWS_PROFILE` and region values after load/clear. Kubernetes uses
+AWS profile selection is shell-local, so the managed Zsh and Bash wrappers
+source only `AWS_PROFILE` and region values after load/clear. Kubernetes uses
 `kubectl config`, GCloud uses named configurations and project selection, and
 Azure uses `az account`. Saved profiles are mode `0600` under
 `~/.config/dotfiles/cloud-contexts/`.
@@ -1133,8 +1133,9 @@ path as a named profile.
 
 Test contexts live under `~/.local/state/dotfiles/cloud-context-test/` and use
 temporary `KUBECONFIG`, `CLOUDSDK_CONFIG`, AWS config, and `AZURE_CONFIG_DIR`
-overrides. The Zsh wrapper applies and removes those overrides in the current
-shell, then prints the active fake contexts. `--test` asks before running
+overrides with per-shell session snapshots. The Zsh and Bash wrappers apply and
+remove those overrides in the current shell without affecting other shells or
+panes, then print the active fake contexts. `--test` asks before running
 `--test-clear`; automation must opt in with `--yes`. Real provider configuration
 and credentials are not changed.
 

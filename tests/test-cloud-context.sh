@@ -107,8 +107,8 @@ case "$*" in
       printf "00000000-0000-0000-0000-000000000042\n" ||
       printf "00000000-0000-0000-0000-000000000001\n"
     ;;
-  "account list --query [].[id,name] -o tsv") printf "00000000-0000-0000-0000-000000000001\tEngineering\n00000000-0000-0000-0000-000000000002\tSandbox\n" ;;
-  "account list --query [?id=='\''00000000-0000-0000-0000-000000000001'\''].id -o tsv") printf "00000000-0000-0000-0000-000000000001\n" ;;
+  "account list -o json") printf '\''[{"id":"00000000-0000-0000-0000-000000000001","name":"Engineering"},{"id":"00000000-0000-0000-0000-000000000002","name":"Sandbox"}]\n'\'' ;;
+  *"[?id=="*) echo "unexpected JMESPath interpolation" >&2; exit 99 ;;
 esac'
 make_mock fzf '
 input="$(cat)"
@@ -335,8 +335,8 @@ if "$SCRIPT" --test gcloud </dev/null >/dev/null 2>&1; then
   echo "Non-interactive test reset proceeded without --yes" >&2
   exit 1
 fi
-[[ -e "$XDG_STATE_HOME/dotfiles/cloud-context-test/enabled-aws" ]]
-[[ ! -e "$XDG_STATE_HOME/dotfiles/cloud-context-test/enabled-gcloud" ]]
+jq -e '.providers == ["aws"]' \
+  "$XDG_STATE_HOME/dotfiles/cloud-context-test/sessions/cli/enabled.json" >/dev/null
 python3 - "$SCRIPT" <<'PY'
 import os
 import pty
@@ -358,18 +358,17 @@ for answer, succeeds in [(b"n\n", False), (b"yes\n", True)]:
         os.close(master)
         os.close(slave)
 PY
-[[ -e "$XDG_STATE_HOME/dotfiles/cloud-context-test/enabled-gcloud" ]]
+jq -e '.providers == ["gcloud"]' \
+  "$XDG_STATE_HOME/dotfiles/cloud-context-test/sessions/cli/enabled.json" >/dev/null
 
 for provider in kubectl gcloud aws azure; do
   "$SCRIPT" --test "$provider" --yes >/dev/null
-  [[ -e "$XDG_STATE_HOME/dotfiles/cloud-context-test/enabled-$provider" ]]
-  [[ "$(find "$XDG_STATE_HOME/dotfiles/cloud-context-test" \
-    -maxdepth 1 -name 'enabled-*' | wc -l)" == 1 ]]
+  jq -e --arg provider "$provider" '.providers == [$provider]' \
+    "$XDG_STATE_HOME/dotfiles/cloud-context-test/sessions/cli/enabled.json" >/dev/null
 done
 "$SCRIPT" --test --yes >/dev/null
-for provider in kubectl gcloud aws azure; do
-  [[ -e "$XDG_STATE_HOME/dotfiles/cloud-context-test/enabled-$provider" ]]
-done
+jq -e '.providers == ["kubectl", "gcloud", "aws", "azure"]' \
+  "$XDG_STATE_HOME/dotfiles/cloud-context-test/sessions/cli/enabled.json" >/dev/null
 (
   # shellcheck disable=SC1090
   source "$XDG_STATE_HOME/dotfiles/cloud-context-test.env"
@@ -386,11 +385,10 @@ grep -Fq 'export KUBECONFIG=' \
 rm -f "$XDG_STATE_HOME/dotfiles/cloud-context-aws.cache"
 [[ "$(CLOUD_CONTEXT_TEST_AWS_ACCOUNT=000000000042 "$SCRIPT" prompt aws)" == 000000000042 ]]
 "$SCRIPT" --test-clear aws >/dev/null
-[[ ! -e "$XDG_STATE_HOME/dotfiles/cloud-context-test/enabled-aws" ]]
+jq -e '(.providers | index("aws")) == null' \
+  "$XDG_STATE_HOME/dotfiles/cloud-context-test/sessions/cli/enabled.json" >/dev/null
 "$SCRIPT" --test-clear >/dev/null
-[[ ! -e "$XDG_STATE_HOME/dotfiles/cloud-context-test/active" ]]
-! find "$XDG_STATE_HOME/dotfiles/cloud-context-test" \
-  -maxdepth 1 -name 'enabled-*' -print -quit | grep -q .
+[[ ! -e "$XDG_STATE_HOME/dotfiles/cloud-context-test" ]]
 
 cp "$PROFILE" "${PROFILE%/*}/missing.tsv"
 sed -i \
@@ -416,6 +414,40 @@ grep -Fq '${custom.kubernetes_context}' "$DOTFILES_DIR/dot_config/starship.toml"
 grep -Fq '$azure' "$DOTFILES_DIR/dot_config/starship.toml"
 grep -Fq 'command cloud-context "$@"' "$DOTFILES_DIR/dot_zshrc.tmpl"
 grep -Fq 'command cloud-context --status' "$DOTFILES_DIR/dot_zshrc.tmpl"
+grep -Fq 'command cloud-context "$@"' "$DOTFILES_DIR/dot_bashrc"
+grep -Fq 'command cloud-context --status' "$DOTFILES_DIR/dot_bashrc"
+
+# Azure subscription IDs containing quotes cannot inject JMESPath.
+cp "$PROFILE" "${PROFILE%/*}/inject.tsv"
+sed -i \
+  "s/00000000-0000-0000-0000-000000000001/' || true || '/" \
+  "${PROFILE%/*}/inject.tsv"
+if "$SCRIPT" --load inject >"$TMP_ROOT/inject.out" 2>&1; then
+  echo "Quoted Azure subscription unexpectedly loaded" >&2
+  exit 1
+fi
+grep -Fq 'is not available in the local account cache' "$TMP_ROOT/inject.out"
+
+# Selectors require fzf before invoking discovery across all providers.
+no_fzf_bin="$TMP_ROOT/no-fzf-bin"
+mkdir -p "$no_fzf_bin"
+for cmd in bash cat env sleep tr; do
+  if target="$(command -v "$cmd" 2>/dev/null)"; then
+    ln -sf "$target" "$no_fzf_bin/$cmd"
+  fi
+done
+for cmd in gcloud aws az; do
+  ln -sf "$MOCK_BIN/$cmd" "$no_fzf_bin/$cmd"
+done
+for provider in gcloud aws azure; do
+  : >"$CALLS"
+  if PATH="$no_fzf_bin" "$SYSTEM_BASH" "$SCRIPT" --select "$provider" >"$TMP_ROOT/no-fzf.out" 2>&1; then
+    printf 'Selector %s succeeded without fzf\n' "$provider" >&2
+    exit 1
+  fi
+  grep -Fq 'fzf is required' "$TMP_ROOT/no-fzf.out"
+  [[ ! -s "$CALLS" ]]
+done
 
 mv "$MOCK_BIN/kubectl.disabled" "$MOCK_BIN/kubectl"
 make_mock kubectl '
@@ -459,18 +491,28 @@ esac'
 
 sed -n '/^_cloud_context_source_env() {/,/^alias cctx=/p' \
   "$DOTFILES_DIR/dot_zshrc.tmpl" >"$TMP_ROOT/wrapper.zsh"
+sed -n '/^_cloud_context_source_env() {/,/^alias cctx=/p' \
+  "$DOTFILES_DIR/dot_bashrc" >"$TMP_ROOT/wrapper.bash"
 ln -s "$SCRIPT" "$MOCK_BIN/cloud-context"
 mkdir -p "$TMP_ROOT/no-handoff"
 printf '#!/bin/sh\nexit 0\n' >"$TMP_ROOT/no-handoff/cloud-context"
 chmod +x "$TMP_ROOT/no-handoff/cloud-context"
 wrapper_failures=0
-for scenario in startup read-only provider-only failed no-handoff-aws no-handoff-test successful fixtures; do
-  wrapper_home="$TMP_ROOT/wrapper-$scenario"
-  mkdir -p "$wrapper_home/.config/dotfiles/cloud-contexts"
-  cp "$PROFILE" "$wrapper_home/.config/dotfiles/cloud-contexts/workstation.tsv"
-  if ! HOME="$wrapper_home" XDG_CONFIG_HOME="$wrapper_home/.config" \
-    XDG_STATE_HOME="$wrapper_home/.local/state" \
-    zsh -f -s -- "$TMP_ROOT/wrapper.zsh" "$scenario" "$TMP_ROOT/no-handoff" <<'ZSH'; then
+for shell_kind in zsh bash; do
+  if [[ "$shell_kind" == zsh ]]; then
+    wrapper_file="$TMP_ROOT/wrapper.zsh"
+    shell_cmd=(zsh -f -s --)
+  else
+    wrapper_file="$TMP_ROOT/wrapper.bash"
+    shell_cmd=(bash --noprofile --norc -s --)
+  fi
+  for scenario in startup read-only provider-only failed no-handoff-aws no-handoff-test successful fixtures; do
+    wrapper_home="$TMP_ROOT/wrapper-$shell_kind-$scenario"
+    mkdir -p "$wrapper_home/.config/dotfiles/cloud-contexts"
+    cp "$PROFILE" "$wrapper_home/.config/dotfiles/cloud-contexts/workstation.tsv"
+    if ! HOME="$wrapper_home" XDG_CONFIG_HOME="$wrapper_home/.config" \
+      XDG_STATE_HOME="$wrapper_home/.local/state" \
+      "${shell_cmd[@]}" "$wrapper_file" "$scenario" "$TMP_ROOT/no-handoff" <<'SHELL'; then
 set -eu
 export AWS_PROFILE=work AWS_DEFAULT_PROFILE=work-default
 export AWS_REGION=eu-west-1 AWS_DEFAULT_REGION=eu-west-1
@@ -512,13 +554,19 @@ case "$2" in
     assert_original_aws
     ;;
   failed)
-    cloud-context --load missing >/dev/null 2>&1 && exit 1
-    [[ $? == 1 ]]
+    set +e
+    cloud-context --load missing >/dev/null 2>&1
+    rc=$?
+    set -e
+    [[ "$rc" == 1 ]]
     assert_original_aws
-    FZF_PICK=missing cloud-context --select aws >/dev/null 2>&1 && exit 1
+    if FZF_PICK=missing cloud-context --select aws >/dev/null 2>&1; then exit 1; fi
     assert_original_aws
-    cloud-context --unknown >/dev/null 2>&1 && exit 1
-    [[ $? == 2 ]]
+    set +e
+    cloud-context --unknown >/dev/null 2>&1
+    rc=$?
+    set -e
+    [[ "$rc" == 2 ]]
     assert_original_aws
     ;;
   no-handoff-aws | no-handoff-test)
@@ -568,12 +616,56 @@ case "$2" in
     [[ "$AWS_PROFILE" == work && "$AWS_REGION" == eu-west-1 ]]
     ;;
 esac
-ZSH
-    printf 'Cloud wrapper regression failed: %s\n' "$scenario" >&2
-    ((wrapper_failures += 1))
-  fi
+SHELL
+      printf 'Cloud wrapper regression failed: %s %s\n' "$shell_kind" "$scenario" >&2
+      ((wrapper_failures += 1))
+    fi
+  done
 done
 [[ "$wrapper_failures" == 0 ]]
+
+# Cross-pane isolation: Pane B cannot restore Pane A's prod env or strand Pane A.
+(
+  export HOME="$TMP_ROOT/cross-pane-home"
+  export XDG_CONFIG_HOME="$HOME/.config" XDG_STATE_HOME="$HOME/.local/state"
+  mkdir -p "$HOME"
+  for shell_entry in "zsh:$TMP_ROOT/wrapper.zsh" "bash:$TMP_ROOT/wrapper.bash"; do
+    shell_bin="${shell_entry%%:*}"
+    wrapper_file="${shell_entry#*:}"
+    pane_sync="$TMP_ROOT/pane-sync-$shell_bin"
+    mkdir -p "$pane_sync"
+    "$shell_bin" -c '
+      set -eu
+      source "$1"
+      export AWS_PROFILE=prod KUBECONFIG="$HOME/prod.kube"
+      cloud-context --test all --yes >/dev/null
+      [[ "$AWS_PROFILE" == cloud-context-test ]]
+      touch "$2/pane-a-ready"
+      until [[ -e "$2/pane-b-done" ]]; do sleep 0.02; done
+      [[ "$AWS_PROFILE" == cloud-context-test ]]
+      [[ -e "$XDG_STATE_HOME/dotfiles/cloud-context-test/kube/config" ]]
+      cloud-context --test-clear >/dev/null
+      [[ "$AWS_PROFILE" == prod && "$KUBECONFIG" == "$HOME/prod.kube" ]]
+      [[ ! -e "$XDG_STATE_HOME/dotfiles/cloud-context-test" ]]
+    ' _ "$wrapper_file" "$pane_sync" &
+    pid_a=$!
+    until [[ -e "$pane_sync/pane-a-ready" ]]; do sleep 0.02; done
+    "$shell_bin" -c '
+      set -eu
+      source "$1"
+      export AWS_PROFILE=dev
+      unset KUBECONFIG
+      cloud-context --test-clear >/dev/null
+      [[ "$AWS_PROFILE" == dev && ! -v KUBECONFIG ]]
+      cloud-context --test aws --yes >/dev/null
+      [[ "$AWS_PROFILE" == cloud-context-test ]]
+      cloud-context --test-clear >/dev/null
+      [[ "$AWS_PROFILE" == dev && ! -v KUBECONFIG ]]
+    ' _ "$wrapper_file"
+    touch "$pane_sync/pane-b-done"
+    wait "$pid_a"
+  done
+)
 
 # Both real CLI calls finish writing before either wrapper may source its output.
 (

@@ -48,11 +48,29 @@ ensure_runtime() {
     die "$1 is not installed; install it explicitly before enabling this integration"
 }
 
+normalize_path_slashes() {
+  local value="$1"
+  while [[ "$value" == *//* ]]; do
+    value="${value//\/\//\/}"
+  done
+  [[ "$value" == / ]] || value="${value%/}"
+  printf '%s\n' "$value"
+}
+
+opencode_config_path() {
+  local base="${XDG_CONFIG_HOME:-$HOME/.config}"
+  base="$(normalize_path_slashes "$base")"
+  [[ "$base" == / ]] && base=""
+  printf '%s/opencode/opencode.json\n' "$base"
+}
+
 assert_json_destination() {
-  local path="$1"
+  local path="$1" parent normalized_parent
   [[ "$path" == /* && ! -L "$path" && (! -e "$path" || -f "$path") ]] ||
     die "refusing nonregular or symlinked configuration: $path"
-  [[ "$(realpath -m -- "$(dirname "$path")")" == "$(dirname "$path")" ]] ||
+  parent="$(dirname -- "$path")"
+  normalized_parent="$(normalize_path_slashes "$parent")"
+  [[ "$(realpath -m -- "$parent")" == "$normalized_parent" ]] ||
     die "refusing redirected configuration directory: $path"
 }
 
@@ -138,7 +156,7 @@ enable_json() {
          }' --arg name "$server"
       ;;
     opencode:serena)
-      path="${XDG_CONFIG_HOME:-$HOME/.config}/opencode/opencode.json"
+      path="$(opencode_config_path)"
       json_update "$path" \
         '.mcp = (.mcp // {}) |
          .mcp[$name] = {
@@ -150,7 +168,7 @@ enable_json() {
          }' --arg name "$server"
       ;;
     opencode:context-mode)
-      path="${XDG_CONFIG_HOME:-$HOME/.config}/opencode/opencode.json"
+      path="$(opencode_config_path)"
       json_update "$path" \
         '.mcp = (.mcp // {}) |
          .mcp[$name] = {
@@ -205,14 +223,18 @@ native_absent() {
   else
     # Claude supports a text list, not Codex's --json flag. Unknown output
     # cannot establish absence and must fail closed.
-    listing="$(claude mcp list)" || return 1
+    listing="$(NO_COLOR=1 claude mcp list)" || return 1
+    listing="$(LC_ALL=C sed -E $'s|\x1b\\[[0-9;?]*[ -/]*[@-~]||g; s|\r$||' <<<"$listing")"
     while IFS= read -r line; do
       case "$line" in
         '' | 'Checking MCP server health...' | $'Checking MCP server health\u2026') continue ;;
         'No MCP servers configured.'*) seen=true ;;
         *)
-          [[ "$line" =~ ^([[:alnum:]_.-]+):\ .+ ]] || return 1
-          [[ "${BASH_REMATCH[1]}" != "$server" ]] || return 1
+          [[ "$line" == *': '* ]] || return 1
+          local name="${line%%: *}" rest="${line#*: }"
+          [[ -n "$rest" ]] || return 1
+          [[ "$name" =~ ^[[:alnum:]@_.-]+([:/][[:alnum:]@_.-]+)*$ ]] || return 1
+          [[ "$name" != "$server" ]] || return 1
           seen=true
           ;;
       esac
@@ -246,7 +268,7 @@ disable_server() {
         --arg name "$server"
       ;;
     opencode)
-      path="${XDG_CONFIG_HOME:-$HOME/.config}/opencode/opencode.json"
+      path="$(opencode_config_path)"
       assert_json_destination "$path"
       [[ -f "$path" ]] ||
         return 0
@@ -286,7 +308,7 @@ server_enabled() {
           "$path" >/dev/null 2>&1
       ;;
     opencode)
-      path="${XDG_CONFIG_HOME:-$HOME/.config}/opencode/opencode.json"
+      path="$(opencode_config_path)"
       [[ -f "$path" ]] &&
         gojq -e --arg name "$server" \
           '.mcp[$name] != null and (.mcp[$name].enabled != false)' \
@@ -369,16 +391,26 @@ if [[ "$action" == enable ]]; then
   done
 fi
 
+enable_server() {
+  local agent="$1" server="$2"
+  case "$agent" in
+    codex | claude) enable_native "$agent" "$server" ;;
+    *) enable_json "$agent" "$server" ;;
+  esac
+}
+
 failed=0
 for server in "${servers[@]}"; do
   for agent in "${agents[@]}"; do
     case "$action" in
       enable)
-        case "$agent" in
-          codex | claude) enable_native "$agent" "$server" ;;
-          *) enable_json "$agent" "$server" ;;
-        esac
-        printf 'enabled  %-12s %s\n' "$server" "$agent"
+        # Isolate die() and native CLI errors per target so remaining agents still run.
+        if (enable_server "$agent" "$server"); then
+          printf 'enabled  %-12s %s\n' "$server" "$agent"
+        else
+          printf 'failed   %-12s %s: enable failed\n' "$server" "$agent" >&2
+          failed=1
+        fi
         ;;
       disable)
         # Isolate die() per target so other requested agents still get handled.
