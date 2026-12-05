@@ -78,9 +78,17 @@ assert_no_lock_ipc() {
 
 lifecycle_home="$TEST_HOME/lifecycle-home"
 lifecycle_state="$TEST_HOME/lifecycle-state"
+lifecycle_bin="$TEST_HOME/lifecycle-bin"
 lifecycle_source="$TEST_HOME/lifecycle-source"
-mkdir -p "$lifecycle_home" "$lifecycle_state" \
+mkdir -p "$lifecycle_home" "$lifecycle_state" "$lifecycle_bin" \
   "$lifecycle_source/.chezmoiscripts" "$lifecycle_source/scripts"
+cat >"$lifecycle_bin/sudo" <<'EOF'
+#!/usr/bin/env bash
+[[ "${1:-}" == -v ]] && exit 0
+exec "$@"
+EOF
+printf '#!/bin/sh\nexit 0\n' >"$lifecycle_bin/apt-get"
+chmod 755 "$lifecycle_bin/sudo" "$lifecycle_bin/apt-get"
 mkdir -p "$lifecycle_source/scripts/lib"
 cp "$DOTFILES_DIR/scripts/lib/state-lock.sh" "$lifecycle_source/scripts/lib/"
 cp -a "$DOTFILES_DIR/.chezmoiscripts/." "$lifecycle_source/.chezmoiscripts/"
@@ -99,7 +107,7 @@ printf '%s\n' '#!/usr/bin/env bash' \
   'printf "lock lifecycle section executed\\n"' \
   >"$lifecycle_source/.chezmoiscripts/run_once_before_00-detect-environment.sh.tmpl"
 chmod 755 "$lifecycle_source/.chezmoiscripts/run_once_before_00-detect-environment.sh.tmpl"
-lifecycle_path="$lifecycle_home/.local/bin:$PATH"
+lifecycle_path="$lifecycle_bin:$lifecycle_home/.local/bin:$PATH"
 
 for pass in 1 2; do
   set +e
@@ -181,7 +189,7 @@ jq -e '.status == "success"' "$failure_state/runs/$failed_run_id/summary.json" >
 assert_no_lock_ipc "$failure_state"
 
 printf 'changed input\n' >>"$lifecycle_source/dot_bootstrap-lock-fixture"
-if changed_output="$(HOME="$failure_home" DOTFILES_STATE_DIR="$failure_state" \
+if changed_output="$(PATH="$lifecycle_path" HOME="$failure_home" DOTFILES_STATE_DIR="$failure_state" \
   DOTFILES_LOG=0 "$INSTALL" --resume="$failed_run_id" --yes 2>&1)"; then
   printf 'resume accepted changed source\n' >&2
   exit 1
@@ -200,7 +208,7 @@ for helper in dot dot-privacy; do
   chmod +x "$failure_home/.local/bin/$helper"
 done
 set +e
-doctor_output="$(HOME="$failure_home" DOTFILES_STATE_DIR="$failure_state" \
+doctor_output="$(PATH="$lifecycle_path" HOME="$failure_home" DOTFILES_STATE_DIR="$failure_state" \
   DOTFILES_LOG=0 DOTFILES_FAIL_AT=doctor:after \
   "$INSTALL" --source "$lifecycle_source" --sections detect --yes 2>&1)"
 doctor_status=$?
@@ -212,7 +220,7 @@ set -e
 doctor_run="$(<"$failure_state/runs/latest")"
 backup_id="$(<"$failure_state/runs/$doctor_run/backup-id")"
 [[ -n "$backup_id" && -f "$failure_state/runs/$doctor_run/checkpoints/doctor.done" ]]
-HOME="$failure_home" DOTFILES_STATE_DIR="$failure_state" DOTFILES_LOG=0 \
+PATH="$lifecycle_path" HOME="$failure_home" DOTFILES_STATE_DIR="$failure_state" DOTFILES_LOG=0 \
   "$INSTALL" --resume="$doctor_run" --yes >"$failure_home/doctor-resume.log" 2>&1 || {
   cat "$failure_home/doctor-resume.log"
   exit 1

@@ -66,6 +66,114 @@ class KeyTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             POLICY.cache_key(ROOT, "Linux/../../", date)
 
+    def test_validator_inputs_include_baked_tool_sources(self):
+        for required in (
+            "packages.yaml",
+            "packages.meta.yaml",
+            "scripts/install-chezmoi.sh",
+            "scripts/ci/prepare-validators.sh",
+        ):
+            self.assertIn(required, POLICY.VALIDATOR_INPUTS)
+
+
+class OfflineValidatorTests(unittest.TestCase):
+    def test_docker_suite_enforces_network_none_for_offline_suites(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            bin_dir = root / "bin"
+            repo = root / "repo"
+            suite_script = repo / "scripts/ci/docker-suite.sh"
+            bin_dir.mkdir()
+            suite_script.parent.mkdir(parents=True)
+            shutil.copy2(ROOT / "scripts/ci/docker-suite.sh", suite_script)
+            calls = root / "docker-calls"
+            docker = bin_dir / "docker"
+            docker.write_text(
+                "#!/usr/bin/env bash\n"
+                'printf "%s\\n" "$*" >>"$MOCK_CALLS"\n'
+            )
+            docker.chmod(0o755)
+            env = {
+                **os.environ,
+                "PATH": f"{bin_dir}:{os.environ['PATH']}",
+                "MOCK_CALLS": str(calls),
+                "DOTFILES_CI_SKIP_BUILD": "true",
+            }
+            for suite in (
+                "static",
+                "behavior",
+                "selectors",
+                "upgrades",
+                "workspace",
+                "benchmarks",
+            ):
+                with self.subTest(suite=suite):
+                    calls.write_text("")
+                    completed = subprocess.run(
+                        ["bash", str(suite_script), suite],
+                        cwd=repo,
+                        env=env,
+                        capture_output=True,
+                        text=True,
+                    )
+                    self.assertEqual(completed.returncode, 0, completed.stderr)
+                    argv_line = calls.read_text().strip()
+                    self.assertIn("run --rm --init --network none ", argv_line)
+            for suite in ("release", "workflow-security"):
+                with self.subTest(suite=suite):
+                    calls.write_text("")
+                    completed = subprocess.run(
+                        ["bash", str(suite_script), suite],
+                        cwd=repo,
+                        env=env,
+                        capture_output=True,
+                        text=True,
+                    )
+                    self.assertEqual(completed.returncode, 0, completed.stderr)
+                    argv_line = calls.read_text().strip()
+                    self.assertNotIn("--network none", argv_line)
+
+    def test_prepare_validators_skips_when_pinned_starship_installed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            bin_dir = root / "bin"
+            home_dir = root / "home"
+            bin_dir.mkdir()
+            home_dir.mkdir()
+            version = subprocess.run(
+                [
+                    sys.executable,
+                    str(ROOT / "scripts/dotfiles/metadata.py"),
+                    "version",
+                    str(ROOT / "packages.yaml"),
+                    "core",
+                    "starship",
+                ],
+                check=True,
+                capture_output=True,
+                text=True,
+            ).stdout.strip()
+            starship = bin_dir / "starship"
+            starship.write_text(f"#!/bin/sh\necho 'starship {version}'\n")
+            starship.chmod(0o755)
+            curl = bin_dir / "curl"
+            curl.write_text("#!/bin/sh\necho 'unexpected curl invocation' >&2\nexit 99\n")
+            curl.chmod(0o755)
+            completed = subprocess.run(
+                ["bash", str(ROOT / "scripts/ci/prepare-validators.sh")],
+                cwd=ROOT,
+                env={
+                    **os.environ,
+                    "PATH": f"{bin_dir}:/usr/bin:/bin",
+                    "HOME": str(home_dir),
+                    "DOTFILES_SOURCE_DIR": str(ROOT),
+                },
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
+            self.assertIn("already installed", completed.stdout)
+
 
 @unittest.skipUnless(shutil.which("zstd"), "zstd required")
 class TransportTests(unittest.TestCase):

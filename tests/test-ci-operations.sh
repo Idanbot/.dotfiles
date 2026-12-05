@@ -2,7 +2,6 @@
 # Parse workflow semantics rather than depending on inline test filenames.
 set -euo pipefail
 ROOT="${1:-$(cd "$(dirname "$0")/.." && pwd)}"
-python3 "$ROOT/scripts/ci/contracts.py" "$ROOT"
 
 # Parse both the hosted Bash and the quoted container payload without installing.
 python3 - "$ROOT" <<'PY'
@@ -87,4 +86,17 @@ for step in workflow["jobs"]["arm64-smoke"]["steps"]:
             ["bash", "-n"], input=argv[argv.index("-c") + 1], text=True, check=True
         )
 print("Periodic ARM64 host/container shell syntax passed (no live install)")
+
+native_vm = contracts.load(Path(sys.argv[1]) / ".github/workflows/native-vm-e2e.yml")
+for job in native_vm["jobs"].values():
+    for step in job["steps"]:
+        if "run" not in step:
+            continue
+        subprocess.run(["bash", "-n"], input=step["run"], text=True, check=True)
+        if step.get("id") == "validate":
+            argv = shlex.split(step["run"])
+            subprocess.run(
+                ["bash", "-n"], input=argv[argv.index("-c") + 1], text=True, check=True
+            )
+print("Native Ubuntu VM and 26.04 container workflow shell syntax passed")
 PY

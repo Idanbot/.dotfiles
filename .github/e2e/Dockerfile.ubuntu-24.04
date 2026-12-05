@@ -57,19 +57,63 @@ ENV DOTFILES_COLOR=always
 FROM base AS tests
 USER 0:0
 ARG VALIDATOR_REFRESH=local
+ARG POWERSHELL_VERSION=7.6.10
+ARG POWERSHELL_SHA256_AMD64=e261cabc91c78a9afe8d1e5f24731ab0d38204735ab2ec94b0af55102652e10d
+ARG POWERSHELL_SHA256_ARM64=439432cdecf4418413b9a8f547e3ab4d9b40e8e4258913ec3d15fc92c67a9235
 # hadolint ignore=DL3008
 RUN apt-get update && apt-get install -y --no-install-recommends \
       -o 'DPkg::Options::=--path-include=/usr/share/doc/fzf/examples/*' \
       python3 python3-venv python3-yaml yq gojq zsh tmux openssh-client openssh-server \
       xz-utils gnupg shellcheck yamllint gawk hyperfine fzf unzip pigz zstd \
-      kcat pgloader \
+      kcat pgloader libicu74 \
     && rm -f /etc/ssh/ssh_host_* \
     && rm -rf /var/lib/apt/lists/*
 COPY requirements-audit.txt /tmp/requirements-audit.txt
 COPY .github/e2e/requirements-validators.txt /tmp/requirements-validators.txt
 RUN python3 -m venv /opt/validators && \
     /opt/validators/bin/pip install --no-cache-dir -r /tmp/requirements-audit.txt \
-      -r /tmp/requirements-validators.txt
+      -r /tmp/requirements-validators.txt && \
+    rm -f /tmp/requirements-audit.txt /tmp/requirements-validators.txt
 COPY --from=validator-build /out/shfmt /out/actionlint /usr/local/bin/
+RUN dpkg_arch="$(dpkg --print-architecture)" && \
+    case "$dpkg_arch" in \
+      amd64) pwsh_arch="x64"; pwsh_sha="$POWERSHELL_SHA256_AMD64" ;; \
+      arm64) pwsh_arch="arm64"; pwsh_sha="$POWERSHELL_SHA256_ARM64" ;; \
+      *) echo "Unsupported architecture: $dpkg_arch" >&2; exit 1 ;; \
+    esac && \
+    archive="/tmp/powershell-${POWERSHELL_VERSION}-linux-${pwsh_arch}.tar.gz" && \
+    curl --proto '=https' --tlsv1.2 --connect-timeout 20 --max-time 600 \
+      --speed-time 30 --speed-limit 1024 \
+      --retry 3 --retry-all-errors --retry-delay 2 -fsSLo "$archive" \
+      "https://github.com/PowerShell/PowerShell/releases/download/v${POWERSHELL_VERSION}/powershell-${POWERSHELL_VERSION}-linux-${pwsh_arch}.tar.gz" && \
+    printf '%s  %s\n' "$pwsh_sha" "$archive" > /tmp/powershell.sha256 && \
+    sha256sum -c /tmp/powershell.sha256 && \
+    mkdir -p /opt/powershell /tmp/pwsh-home && \
+    tar --no-same-owner -xzf "$archive" -C /opt/powershell && \
+    chmod 0755 /opt/powershell/pwsh && \
+    ln -sfn /opt/powershell/pwsh /usr/local/bin/pwsh && \
+    HOME=/tmp/pwsh-home /usr/local/bin/pwsh -NoLogo -NoProfile -Command '$PSVersionTable.PSVersion.ToString()' && \
+    rm -rf "$archive" /tmp/powershell.sha256 /tmp/pwsh-home
+COPY packages.yaml packages.meta.yaml /tmp/validator-src/
+COPY scripts/environment.sh scripts/lib.sh scripts/install-chezmoi.sh /tmp/validator-src/scripts/
+COPY scripts/lib/ /tmp/validator-src/scripts/lib/
+COPY scripts/dotfiles/ /tmp/validator-src/scripts/dotfiles/
+COPY scripts/ci/prepare-validators.sh /tmp/validator-src/scripts/ci/prepare-validators.sh
+RUN mkdir -p /tmp/validator-home /tmp/validator-state && \
+    HOME=/tmp/validator-home \
+    DOTFILES_DOWNLOAD_CACHE=0 \
+    DOTFILES_SOURCE_DIR=/tmp/validator-src \
+    DOTFILES_BIN_DIR=/usr/local/bin \
+    DOTFILES_STATE_DIR=/tmp/validator-state \
+    bash /tmp/validator-src/scripts/install-chezmoi.sh && \
+    HOME=/tmp/validator-home \
+    DOTFILES_DOWNLOAD_CACHE=0 \
+    DOTFILES_SOURCE_DIR=/tmp/validator-src \
+    DOTFILES_BIN_DIR=/usr/local/bin \
+    bash /tmp/validator-src/scripts/ci/prepare-validators.sh && \
+    HOME=/tmp/validator-home /usr/local/bin/chezmoi --version && \
+    HOME=/tmp/validator-home /usr/local/bin/starship --version && \
+    test -z "$(find /home/testuser -user 0 -print)" && \
+    rm -rf /tmp/validator-src /tmp/validator-state /tmp/validator-home
 ENV PATH="/opt/validators/bin:/home/testuser/.local/bin:${PATH}"
 USER 10000:10000

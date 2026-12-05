@@ -91,15 +91,24 @@ preserved=("$HOME/.zsh_history" "$HOME/.config/dotfiles/local.zsh"
   "$HOME/.local/bin/git-credential-manager" "$HOME/.agents/skills/ponytail/SKILL.md")
 before="$(sha256sum "${preserved[@]}")"
 
+chezmoi_source="$temporary/chezmoi-source"
+mkdir -p "$chezmoi_source"
+tar -C "$ROOT" \
+  --exclude-vcs --exclude-vcs-ignores \
+  --exclude=artifacts --exclude=__pycache__ --exclude=.ruff_cache --exclude=.pytest_cache \
+  --exclude=.codex --exclude=.antigravitycli --exclude=.e2e --exclude=graphify-out \
+  --exclude=.chezmoiexternal.yaml \
+  -cf - . | tar -C "$chezmoi_source" -xf -
+
 migrate_shell() {
   local status=0 fzf_status
   if [[ "$1" == 0 ]]; then
-    chezmoi apply --source="$ROOT" --exclude=scripts,externals --force "$HOME/.fzf.zsh"
+    chezmoi apply --source="$chezmoi_source" --exclude=scripts,externals --force "$HOME/.fzf.zsh"
   else
-    fzf_status="$(chezmoi status --source="$ROOT" --exclude=scripts,externals "$HOME/.fzf.zsh")"
+    fzf_status="$(chezmoi status --source="$chezmoi_source" --exclude=scripts,externals "$HOME/.fzf.zsh")"
     [[ -z "$fzf_status" ]] || return 1
   fi
-  dotfiles_conflict_merge_append "$ROOT" .zshrc || status=$?
+  dotfiles_conflict_merge_append "$chezmoi_source" .zshrc || status=$?
   [[ "$status" == "$1" ]]
 }
 check_login_shell() {

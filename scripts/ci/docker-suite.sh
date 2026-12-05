@@ -11,11 +11,18 @@ platform=native
 [[ "${DOTFILES_WSL:-false}" != true ]] || platform=wsl-simulated
 runner_args=()
 [[ "${GITHUB_ACTIONS:-false}" != true ]] || runner_args+=(--quiet)
+network_args=()
+case "$suite" in
+  static | behavior | selectors | upgrades | workspace | benchmarks)
+    network_args=(--network none)
+    ;;
+esac
 if [[ "${DOTFILES_CI_SKIP_BUILD:-false}" != true ]]; then
   docker build --target tests -f "$ROOT/.github/e2e/Dockerfile.ubuntu-24.04" -t "$image" "$ROOT"
 fi
 exec docker run --rm \
   --init \
+  "${network_args[@]}" \
   -e DOTFILES_WSL="${DOTFILES_WSL:-false}" \
   -e GITHUB_ACTIONS -e GITHUB_BASE_REF -e GITHUB_TOKEN -e GH_TOKEN \
   -e DOTFILES_E2E_ARTIFACT_DIR=/artifacts/agent-workspace \

@@ -11,6 +11,10 @@ VALIDATOR_INPUTS = (
     ".github/e2e/Dockerfile.ubuntu-24.04",
     ".github/e2e/requirements-validators.txt",
     "requirements-audit.txt",
+    "packages.yaml",
+    "packages.meta.yaml",
+    "scripts/install-chezmoi.sh",
+    "scripts/ci/prepare-validators.sh",
     "scripts/ci/validator-image.sh",
     "scripts/ci/cache-policy.py",
 )

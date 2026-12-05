@@ -175,3 +175,140 @@ jobs:
           path: artifacts/native-vm/performance.json
           if-no-files-found: warn
           retention-days: 90
+
+  native-resolute:
+    name: Install, restore, and reapply in cold Ubuntu 26.04 container
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build cold Ubuntu 26.04 base container
+        id: base
+        run: |
+          docker build --pull --target base \
+            --build-arg UBUNTU_VERSION=26.04 \
+            -f .github/e2e/Dockerfile.ubuntu-24.04 \
+            -t dotfiles-resolute-native .
+      - name: Run install, backup restore, and reapply on Ubuntu 26.04
+        id: validate
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/artifacts/native-resolute"
+          chmod 0777 "$GITHUB_WORKSPACE/artifacts" \
+            "$GITHUB_WORKSPACE/artifacts/native-resolute"
+          docker run --rm \
+            -e GH_TOKEN \
+            -e DOTFILES_WSL=false \
+            -e DOTFILES_CI=true \
+            -e DOTFILES_COLOR=always \
+            -e DOTFILES_GIT_NAME="Native Resolute E2E" \
+            -e DOTFILES_GIT_EMAIL="native-resolute@example.invalid" \
+            -e DOTFILES_ALLOW_CI_LOGIN_SHELL_MUTATION=1 \
+            -v "$GITHUB_WORKSPACE:/dotfiles:ro" \
+            -v "$GITHUB_WORKSPACE/artifacts:/artifacts" \
+            dotfiles-resolute-native bash -euo pipefail -c '
+              . /etc/os-release
+              [[ "$ID" == ubuntu && "$VERSION_ID" == 26.04 &&
+                "$VERSION_CODENAME" == resolute ]]
+              sudo apt-get update -qq
+              sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
+                --no-install-recommends desktop-file-utils fontconfig
+              artifact_dir=/artifacts/native-resolute
+              mkdir -p "$artifact_dir" "$HOME/.config"
+              printf "native restore sentinel\n" >"$HOME/.zshrc"
+              chmod 600 "$HOME/.zshrc"
+              printf "native symlink target\n" >/tmp/dotfiles-resolute-tmux.conf
+              ln -sfn /tmp/dotfiles-resolute-tmux.conf "$HOME/.tmux.conf"
+              rm -f "$HOME/.config/starship.toml"
+              source /dotfiles/scripts/performance-format.sh
+              printf "phase\telapsed_ms\telapsed_seconds\telapsed_human\n" \
+                >"$artifact_dir/install-timings.tsv"
+              for pass in 1 2; do
+                started="$(date +%s%N)"
+                DOTFILES_LOG_FILE="$artifact_dir/bootstrap-pass-$pass.log" \
+                  /dotfiles/scripts/install.sh \
+                    --source /dotfiles \
+                    --profile developer \
+                    --with fonts,desktop \
+                    --conflict-policy backup \
+                    --yes
+                ended="$(date +%s%N)"
+                elapsed_ms="$(((ended - started) / 1000000))"
+                printf "%s\t%s\t%s\t%s\n" "$pass" "$elapsed_ms" \
+                  "$(duration_ms_to_seconds "$elapsed_ms")" \
+                  "$(format_duration_ms "$elapsed_ms")" \
+                  >>"$artifact_dir/install-timings.tsv"
+                summary="$(find "$HOME/.local/state/dotfiles/runs" -name summary.json \
+                  -printf "%T@ %p\n" | sort -nr | head -1 | cut -d" " -f2-)"
+                cp "$summary" "$artifact_dir/install-pass-$pass-summary.json"
+                if [[ "$pass" == 1 ]]; then
+                  backup_id="$(jq -r ".backup_id // empty" "$summary")"
+                  [[ -n "$backup_id" ]]
+                  printf "%s\n" "$backup_id" >"$artifact_dir/first-backup-id"
+                  backup_dir="$HOME/.local/state/dotfiles/backups/$backup_id"
+                  cp "$backup_dir/manifest.tsv" \
+                    "$artifact_dir/first-backup-manifest.tsv"
+                  cp "$backup_dir/metadata" "$artifact_dir/first-backup-metadata"
+                  awk -F "\\t" "\$1 == \".zshrc\" && \$2 == \"file\" && \$3 == \"600\" { f = 1 } END { exit !f }" \
+                    "$backup_dir/manifest.tsv"
+                  awk -F "\\t" "\$1 == \".tmux.conf\" && \$2 == \"symlink\" { f = 1 } END { exit !f }" \
+                    "$backup_dir/manifest.tsv"
+                  awk -F "\\t" "\$1 == \".config/starship.toml\" && \$2 == \"absent\" { f = 1 } END { exit !f }" \
+                    "$backup_dir/manifest.tsv"
+                fi
+              done
+              backup_id="$(<"$artifact_dir/first-backup-id")"
+              /dotfiles/scripts/backup.sh restore "$backup_id" --force \
+                | tee "$artifact_dir/restore.log"
+              [[ "$(<"$HOME/.zshrc")" == "native restore sentinel" ]]
+              [[ "$(stat -c "%a" "$HOME/.zshrc")" == 600 ]]
+              [[ -L "$HOME/.tmux.conf" ]]
+              [[ "$(readlink "$HOME/.tmux.conf")" == /tmp/dotfiles-resolute-tmux.conf ]]
+              [[ ! -e "$HOME/.config/starship.toml" ]]
+              started="$(date +%s%N)"
+              DOTFILES_LOG_FILE="$artifact_dir/bootstrap-reapply.log" \
+                /dotfiles/scripts/install.sh \
+                  --source /dotfiles \
+                  --profile developer \
+                  --with fonts,desktop \
+                  --conflict-policy backup \
+                  --yes
+              ended="$(date +%s%N)"
+              elapsed_ms="$(((ended - started) / 1000000))"
+              printf "reapply\t%s\t%s\t%s\n" "$elapsed_ms" \
+                "$(duration_ms_to_seconds "$elapsed_ms")" \
+                "$(format_duration_ms "$elapsed_ms")" \
+                >>"$artifact_dir/install-timings.tsv"
+              summary="$(find "$HOME/.local/state/dotfiles/runs" -name summary.json \
+                -printf "%T@ %p\n" | sort -nr | head -1 | cut -d" " -f2-)"
+              cp "$summary" "$artifact_dir/install-reapply-summary.json"
+              ! grep -Fq "native restore sentinel" "$HOME/.zshrc"
+              [[ -f "$HOME/.tmux.conf" && ! -L "$HOME/.tmux.conf" ]]
+              [[ -f "$HOME/.config/starship.toml" ]]
+              sections="detect,core,zsh,terminal,languages,history,tmux,neovim,fonts,desktop,system,theme,services"
+              /dotfiles/scripts/doctor.sh --acceptance --sections "$sections"
+              [[ "$(getent passwd "$(id -un)" | cut -d: -f7)" == "$(command -v zsh)" ]]
+              kitty --version
+              desktop-file-validate "$HOME/.local/share/applications/kitty.desktop"
+              fc-match "FiraMono Nerd Font" | grep -Fq "FiraMono"
+              zsh -lic "command -v starship >/dev/null; command -v dot >/dev/null"
+              mkdir -p "$artifact_dir/state"
+              cp -a "$HOME/.local/state/dotfiles/." "$artifact_dir/state/"
+              chmod -R u=rwX,go=rX "$artifact_dir"
+            '
+      - name: Upload Ubuntu 26.04 acceptance bundle
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-resolute-e2e
+          path: artifacts/native-resolute/
+          if-no-files-found: error
+          retention-days: 30

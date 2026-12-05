@@ -23,10 +23,64 @@ def needs(job):
     return {value} if isinstance(value, str) else set(value)
 
 
-def platform_coverage(workflows):
+def parse_cron(workflow):
+    schedule = triggers(workflow).get("schedule")
+    assert isinstance(schedule, list) and schedule, (
+        "schedule trigger must be a non-empty list"
+    )
+    entries = []
+    for item in schedule:
+        expr = item.get("cron", "")
+        fields = expr.split()
+        assert len(fields) == 5, f"expected 5 cron fields, got {expr!r}"
+        minute, hour, dom, month, dow = fields
+        assert minute.isdigit() and 0 <= int(minute) <= 59, (
+            f"invalid minute in {expr!r}"
+        )
+        assert hour.isdigit() and 0 <= int(hour) <= 23, f"invalid hour in {expr!r}"
+        entries.append((minute, hour, dom, month, dow))
+    return entries
+
+
+def expand_dow(expr):
+    days = set()
+    for part in expr.split(","):
+        if "-" in part:
+            start_s, end_s = part.split("-", 1)
+            assert start_s.isdigit() and end_s.isdigit(), (
+                f"invalid weekday range: {expr!r}"
+            )
+            start, end = int(start_s), int(end_s)
+            assert 0 <= start <= end <= 6, f"weekday range out of bounds: {expr!r}"
+            days.update(range(start, end + 1))
+        else:
+            assert part.isdigit() and 0 <= int(part) <= 6, f"invalid weekday: {expr!r}"
+            days.add(int(part))
+    return days
+
+
+def assert_monthly_cron(workflow):
+    entries = parse_cron(workflow)
+    for _, _, dom, month, dow in entries:
+        assert dom.isdigit() and 1 <= int(dom) <= 28 and month == "*" and dow == "*", (
+            f"expected monthly cron (day 1-28, *, *), got {(dom, month, dow)!r}"
+        )
+
+
+def assert_weekly_cron(workflow):
+    entries = parse_cron(workflow)
+    assert len(entries) == 1
+    _, _, dom, month, dow = entries[0]
+    assert dom == "*" and month == "*" and dow.isdigit() and 0 <= int(dow) <= 6, (
+        f"expected weekly cron (* * <0-6>), got {(dom, month, dow)!r}"
+    )
+    return int(dow)
+
+
+def platform_coverage(workflows, root=None):
     arm = workflows["arm64-smoke.yml"]
     assert set(triggers(arm)) == {"schedule", "workflow_dispatch"}
-    assert triggers(arm)["schedule"] == [{"cron": "29 5 8 * *"}]
+    assert_monthly_cron(arm)
     assert arm["permissions"] == {"contents": "read"}
     assert arm["concurrency"]["cancel-in-progress"] is False
     assert all(
@@ -48,10 +102,14 @@ def platform_coverage(workflows):
     for flag, value in (
         ("--target", "base"),
         ("--platform", "linux/arm64"),
-        ("-f", ".github/e2e/Dockerfile.ubuntu-24.04"),
-        ("-t", "dotfiles-arm64-smoke"),
     ):
         assert build[build.index(flag) + 1] == value
+    assert build[build.index("-t") + 1] == "dotfiles-arm64-smoke"
+    dockerfile = build[build.index("-f") + 1]
+    assert dockerfile.startswith(".github/e2e/"), dockerfile
+    if root is not None:
+        assert (root / dockerfile).is_file(), dockerfile
+    assert "UBUNTU_VERSION=26.04" in build
     assert build.index("docker") < build.index("--target")
     smoke = next(step for step in steps if step.get("id") == "smoke")
     assert "if" not in base and "if" not in smoke
@@ -64,13 +122,13 @@ def platform_coverage(workflows):
     for required in (
         '"$(uname -m)" == aarch64',
         '"$(dpkg --print-architecture)" == arm64',
-        "/dotfiles/scripts/install-chezmoi.sh",
-        "install_github_archive eza",
-        "install_github_binary sops",
-        "package_metadata core eza sha256_arm64",
+        '"$VERSION_ID" == 26.04',
+        "/dotfiles/scripts/install.sh",
+        "/dotfiles/scripts/doctor.sh --acceptance",
         '"$HOME/.local/bin/$binary" --version',
     ):
         assert required in script, required
+    assert "https://github.com/" not in smoke["run"]
     assert "|| true" not in smoke["run"] and "|| true" not in base["run"]
     assert steps.index(base) < steps.index(smoke)
     assert any(
@@ -109,12 +167,18 @@ def check(root):
     workflows = {
         path.name: load(path) for path in (root / ".github/workflows").glob("*.yml")
     }
-    platform_coverage(workflows)
+    platform_coverage(workflows, root=root)
     main = workflows["ci.yml"]
-    reusable = [
+    expected_reusable = {
+        Path(job["uses"]).name
+        for job in main["jobs"].values()
+        if "uses" in job
+    }
+    reusable = {
         name for name, wf in workflows.items() if "workflow_call" in triggers(wf)
-    ]
-    assert set(reusable) == {"ci-checks.yml", "ci-live.yml"}, reusable
+    }
+    assert expected_reusable and expected_reusable <= set(workflows)
+    assert reusable == expected_reusable, (reusable, expected_reusable)
     assert set(main["jobs"]) == {"checks", "live", "result"}
     assert main["jobs"]["checks"]["uses"].endswith("/ci-checks.yml")
     assert main["jobs"]["live"]["uses"].endswith("/ci-live.yml")
@@ -193,6 +257,14 @@ def check(root):
                 assert not updater_paths.intersection(command[1:]), (
                     "Run registered updater tests through their suite, not duplicate checks"
                 )
+    ruff_checks = [
+        cmd
+        for cmd in registry["suites"]["static"].get("checks", [])
+        if cmd and cmd[0] == "ruff"
+    ]
+    assert len(ruff_checks) == 1
+    assert ruff_checks[0][:3] == ["ruff", "check", "--no-cache"]
+    assert set(ruff_checks[0][3:]) == {"scripts", "tests", "dot_config"}
     assert checks["contracts"].get("continue-on-error", False) is False
     assert "if" not in checks["contracts"]
     suite_step = next(
@@ -236,7 +308,11 @@ def check(root):
     assert live["recovery-e2e"]["strategy"]["matrix"]["service"] == ["recovery"]
     assert not needs(live["extended-e2e"])
     assert live["extended-e2e"]["if"] == "inputs.heavy"
-    assert set(live["extended-e2e"]["strategy"]["matrix"]["service"]) == {"base-wsl-simulated", "failure-resume"}
+    assert set(live["extended-e2e"]["strategy"]["matrix"]["service"]) == {
+        "base-wsl-simulated",
+        "base-wsl-resolute",
+        "failure-resume",
+    }
     assert not needs(live["heavy-e2e"])
     assert live["heavy-e2e"]["if"] == "inputs.heavy"
     assert live["heavy-e2e"]["name"] == "Live ${{ matrix.service }} E2E"
@@ -252,14 +328,34 @@ def check(root):
     assert "optional+=(heavy-e2e extended-e2e)" in result_run
     assert '"$HEAVY_REQUIRED" == true && "$EVENT_NAME" != pull_request' in result_run
     services = load(root / ".github/e2e/compose.yaml")["services"]
-    for name in ("base-native", "base-wsl-simulated", "full", "full-native", "full-native-resolute"):
+    for name in (
+        "base-native",
+        "base-wsl-simulated",
+        "base-wsl-resolute",
+        "full",
+        "full-native",
+        "full-native-resolute",
+    ):
         assert services[name]["environment"]["E2E_PASSES"] == "2"
         assert services[name]["build"]["target"] == "base"
-    for name in ("base-native", "developer", "recovery", "failure-resume", "full-native-resolute"):
+    for name in (
+        "base-native",
+        "developer",
+        "recovery",
+        "failure-resume",
+        "full-native-resolute",
+    ):
         service = services[name]
         assert service["build"]["args"]["UBUNTU_VERSION"] == "26.04"
         assert service["build"]["target"] == "base"
         assert service["environment"]["DOTFILES_WSL"] == "false"
+    assert services["base-wsl-resolute"]["build"]["args"]["UBUNTU_VERSION"] == "26.04"
+    assert services["base-wsl-resolute"]["build"]["target"] == "base"
+    assert services["base-wsl-resolute"]["environment"]["DOTFILES_WSL"] == "true"
+    assert (
+        services["base-wsl-resolute"]["environment"]["E2E_EXPECT_PLATFORM"]
+        == "ubuntu-26.04-wsl"
+    )
     for name in ("base-native", "developer", "full-native-resolute"):
         assert services[name]["environment"]["E2E_EXPECT_PLATFORM"] == "ubuntu-26.04-native"
     for name in ("base-wsl-simulated", "agent", "cloud", "full", "full-native"):
@@ -322,8 +418,14 @@ def check(root):
 
     daily = workflows["vulnerability-audit.yml"]
     weekly = workflows["version-audit.yml"]
-    assert triggers(daily)["schedule"] == [{"cron": "23 4 * * 0,2-6"}]
-    assert triggers(weekly)["schedule"] == [{"cron": "17 4 * * 1"}]
+    weekly_day = assert_weekly_cron(weekly)
+    daily_entries = parse_cron(daily)
+    assert len(daily_entries) == 1
+    _, _, daily_dom, daily_month, daily_dow = daily_entries[0]
+    assert daily_dom == "*" and daily_month == "*"
+    assert expand_dow(daily_dow) == set(range(7)) - {weekly_day}, (
+        f"daily vulnerability audit {daily_dow!r} must be disjoint from weekly day {weekly_day}"
+    )
     for workflow, mode in ((daily, "daily"), (weekly, "weekly")):
         assert "workflow_dispatch" in triggers(workflow)
         commands = "\n".join(
@@ -343,7 +445,7 @@ def check(root):
         "issues": "write",
     }
     grouped = workflows["grouped-upgrades.yml"]
-    assert triggers(grouped)["schedule"] == [{"cron": "17 4 1 * *"}]
+    assert_monthly_cron(grouped)
     assert grouped["jobs"]["update"]["permissions"] == {
         "contents": "write",
         "pull-requests": "write",
@@ -357,7 +459,20 @@ def check(root):
     assert len(canary_steps) == 1
     assert canary_steps[0]["if"] == "steps.upgrades.outputs.changed == 'true'"
     assert "--changed true" in canary_steps[0]["run"]
-    assert "schedule" in triggers(workflows["native-vm-e2e.yml"])
+    native_vm = workflows["native-vm-e2e.yml"]
+    assert_monthly_cron(native_vm)
+    assert {"native-vm", "native-resolute"} <= set(native_vm["jobs"])
+    assert native_vm["jobs"]["native-vm"]["runs-on"] == "ubuntu-24.04"
+    resolute_job = native_vm["jobs"]["native-resolute"]
+    assert resolute_job["runs-on"] == "ubuntu-24.04"
+    resolute_commands = "\n".join(
+        step.get("run", "") for step in resolute_job["steps"]
+    )
+    assert "UBUNTU_VERSION=26.04" in resolute_commands
+    assert "--target base" in resolute_commands
+    assert "/dotfiles/scripts/install.sh" in resolute_commands
+    assert "/dotfiles/scripts/backup.sh restore" in resolute_commands
+    assert "/dotfiles/scripts/doctor.sh --acceptance" in resolute_commands
 
     for action in ("validator-image", "audit-python"):
         steps = load(root / f".github/actions/{action}/action.yml")["runs"]["steps"]

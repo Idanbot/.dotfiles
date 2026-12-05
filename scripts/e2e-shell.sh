@@ -8,6 +8,7 @@ COMPOSE_FILE="$ROOT_DIR/.github/e2e/compose.yaml"
 
 PROFILE="full"
 PLATFORM="native"
+UBUNTU="24.04"
 PASSES="1"
 BUILD=true
 PRINT_COMMAND=false
@@ -16,12 +17,13 @@ usage() {
   cat <<'EOF'
 Usage: scripts/e2e-shell.sh [options]
 
-Run the real installer and its acceptance checks in a disposable Ubuntu 24.04
-container, then open a login shell for manual validation.
+Run the real installer and its acceptance checks in a disposable Ubuntu 24.04 or
+26.04 container, then open a login shell for manual validation.
 
 Options:
   --profile NAME       minimal|base|developer|agent|cloud|full (default: full)
   --platform NAME      native|wsl (default: native; wsl is simulated)
+  --ubuntu VERSION     24.04|26.04 (default: 24.04)
   --passes COUNT       Installation passes before opening the shell (default: 1)
   --no-build           Reuse the existing Docker image without rebuilding it
   --print-command      Print the resolved Docker command without running it
@@ -63,6 +65,15 @@ while (($# > 0)); do
       PLATFORM="${1#*=}"
       shift
       ;;
+    --ubuntu)
+      require_value "$1" "${2:-}"
+      UBUNTU="$2"
+      shift 2
+      ;;
+    --ubuntu=*)
+      UBUNTU="${1#*=}"
+      shift
+      ;;
     --passes)
       require_value "$1" "${2:-}"
       PASSES="$2"
@@ -99,7 +110,22 @@ case "$PLATFORM" in
   *) die "unsupported platform '$PLATFORM' (expected native or wsl)" ;;
 esac
 
+case "$UBUNTU" in
+  24.04)
+    COMPOSE_PROFILE="full"
+    COMPOSE_SERVICE="full"
+    ;;
+  26.04)
+    COMPOSE_PROFILE="full-native-resolute"
+    COMPOSE_SERVICE="full-native-resolute"
+    ;;
+  *) die "unsupported Ubuntu release '$UBUNTU' (expected 24.04 or 26.04)" ;;
+esac
+
 [[ "$PASSES" =~ ^[1-9][0-9]*$ ]] || die "--passes must be a positive integer"
+
+EXPECT_PLATFORM="ubuntu-${UBUNTU}-${PLATFORM}"
+ARTIFACT_SUBDIR="${PROFILE}-${WSL}-${EXPECT_PLATFORM}"
 
 CONTAINER_COMMAND=$(
   cat <<'EOF'
@@ -115,9 +141,9 @@ if [[ "$e2e_status" -eq 0 ]]; then
 else
   printf ' Automated E2E validation FAILED (exit %s)\n' "$e2e_status"
 fi
-printf ' Profile: %s | Platform: %s | Passes: %s\n' "$E2E_PROFILE" "$E2E_PLATFORM" "$E2E_PASSES"
+printf ' Profile: %s | Ubuntu: %s | Platform: %s | Passes: %s\n' "$E2E_PROFILE" "$E2E_UBUNTU" "$E2E_PLATFORM" "$E2E_PASSES"
 printf ' Status variable: DOTFILES_E2E_STATUS=%s\n' "$e2e_status"
-printf ' Artifacts: /artifacts/%s-%s\n' "$E2E_PROFILE" "$DOTFILES_WSL"
+printf ' Artifacts: /artifacts/%s-%s-%s\n' "$E2E_PROFILE" "$DOTFILES_WSL" "$E2E_EXPECT_PLATFORM"
 printf ' Try: dot doctor; nvim; tmux; dot workspace /dotfiles\n'
 printf ' Exit this shell to remove the disposable container.\n'
 printf '============================================================\n\n'
@@ -140,7 +166,7 @@ EOF
 COMMAND=(
   docker compose
   -f "$COMPOSE_FILE"
-  --profile full
+  --profile "$COMPOSE_PROFILE"
   run
 )
 [[ "$BUILD" == false ]] || COMMAND+=(--build)
@@ -148,9 +174,11 @@ COMMAND+=(
   --rm
   -e "DOTFILES_WSL=$WSL"
   -e "E2E_PLATFORM=$PLATFORM"
+  -e "E2E_UBUNTU=$UBUNTU"
+  -e "E2E_EXPECT_PLATFORM=$EXPECT_PLATFORM"
   -e "E2E_PROFILE=$PROFILE"
   -e "E2E_PASSES=$PASSES"
-  full bash -lc "$CONTAINER_COMMAND"
+  "$COMPOSE_SERVICE" bash -lc "$CONTAINER_COMMAND"
 )
 
 if [[ "$PRINT_COMMAND" == true ]]; then
@@ -175,9 +203,10 @@ case "$artifact_other_mode" in
 esac
 
 printf '\n== Dotfiles Manual E2E Shell ==\n'
-printf 'Profile:  %s\n' "$PROFILE"
-printf 'Platform: %s%s\n' "$PLATFORM" "$([[ "$PLATFORM" == wsl ]] && printf ' (simulated)')"
-printf 'Passes:   %s\n' "$PASSES"
-printf 'Artifacts: %s/artifacts/%s-%s\n\n' "$ROOT_DIR" "$PROFILE" "$WSL"
+printf 'Profile:   %s\n' "$PROFILE"
+printf 'Ubuntu:    %s\n' "$UBUNTU"
+printf 'Platform:  %s%s\n' "$PLATFORM" "$([[ "$PLATFORM" == wsl ]] && printf ' (simulated)')"
+printf 'Passes:    %s\n' "$PASSES"
+printf 'Artifacts: %s/artifacts/%s\n\n' "$ROOT_DIR" "$ARTIFACT_SUBDIR"
 
 exec "${COMMAND[@]}"

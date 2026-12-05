@@ -2,7 +2,6 @@
 """Exercise real tmux targeting without attaching a test client."""
 
 import json
-import os
 from pathlib import Path
 import shutil
 import subprocess

@@ -26,7 +26,10 @@ retry_command() {
 download_once() {
   local url="$1" dest="$2" partial status
   local -a headers=()
-  [[ -z "${3:-}" ]] || headers=(-H "Accept: $3")
+  if [[ "$url" == https://api.github.com/* && -n "${GH_TOKEN:-}" ]]; then
+    headers+=(-H "Authorization: Bearer $GH_TOKEN")
+  fi
+  [[ -z "${3:-}" ]] || headers+=(-H "Accept: $3")
   partial="${dest}.part.$$"
   rm -f "$partial"
   if command_exists curl; then

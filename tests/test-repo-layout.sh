@@ -52,7 +52,7 @@ for path in "${required[@]}"; do
   [[ -e "$DOTFILES_DIR/$path" ]] && pass "$path exists" || fail "$path is missing"
 done
 
-if find "$DOTFILES_DIR" -path "$DOTFILES_DIR/.git" -prune -o \
+if find "$DOTFILES_DIR" \( -path "$DOTFILES_DIR/.git" -o -path "$DOTFILES_DIR/artifacts" \) -prune -o \
   -type f \( -name .keep -o -name .gitkeep \) -print | grep -q .; then
   fail "placeholder files must not materialize empty target directories"
 else
@@ -65,8 +65,6 @@ if grep -Fq 'cache [status|prune]' "$DOTFILES_DIR/dot_local/bin/executable_dot" 
 else
   fail "dot is missing verified download cache maintenance"
 fi
-
-python3 "$DOTFILES_DIR/scripts/ci/contracts.py" "$DOTFILES_DIR"
 
 PERFORMANCE_REPORT="$DOTFILES_DIR/scripts/performance-report.sh"
 if grep -Fq 'full_install:' "$PERFORMANCE_REPORT" &&

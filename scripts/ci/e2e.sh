@@ -2,7 +2,7 @@
 set -euo pipefail
 service="${1:?usage: e2e.sh SERVICE}"
 case "$service" in
-  base-native | base-wsl-simulated) profile=base ;;
+  base-native | base-wsl-simulated | base-wsl-resolute) profile=base ;;
   recovery | failure-resume) profile=recovery ;;
   developer | agent | cloud | full | full-native | full-native-resolute) profile="$service" ;;
   *)

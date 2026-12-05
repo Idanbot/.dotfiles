@@ -6,7 +6,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 if ([string]::IsNullOrWhiteSpace($Rootfs) -or !(Test-Path -LiteralPath $Rootfs -PathType Leaf)) {
-  throw "Set WSL_E2E_ROOTFS / DOTFILES_WSL_ROOTFS to a local Ubuntu 24.04 rootfs tar for a disposable distro"
+  throw "Set WSL_E2E_ROOTFS / DOTFILES_WSL_ROOTFS to a local Ubuntu 24.04 or 26.04 rootfs tar for a disposable distro"
 }
 $Rootfs = (Resolve-Path -LiteralPath $Rootfs).Path
 $Workspace = (Resolve-Path -LiteralPath $Workspace).Path
@@ -51,7 +51,7 @@ try {
 set -Eeuo pipefail
 grep -qi 'microsoft.*wsl2' /proc/sys/kernel/osrelease
 . /etc/os-release
-[[ "$ID" == ubuntu && "$VERSION_ID" == 24.04 ]]
+[[ "$ID" == ubuntu && ("$VERSION_ID" == 24.04 || "$VERSION_ID" == 26.04) ]]
 [[ ! -e /home/dotfiles-e2e && ! -L /home/dotfiles-e2e ]]
 apt-get update -qq
 DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends sudo ca-certificates curl git

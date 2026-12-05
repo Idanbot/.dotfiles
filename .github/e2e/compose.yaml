@@ -55,6 +55,17 @@ services:
       E2E_PASSES: "2"
     command: [bash, -lc, "/dotfiles/tests/e2e/test-install.sh"]
 
+  base-wsl-resolute:
+    <<: *e2e-resolute
+    profiles: [base]
+    environment:
+      <<: *e2e-env
+      DOTFILES_WSL: "true"
+      E2E_PROFILE: base
+      E2E_PASSES: "2"
+      E2E_EXPECT_PLATFORM: ubuntu-26.04-wsl
+    command: [bash, -lc, "/dotfiles/tests/e2e/test-install.sh"]
+
   developer:
     <<: *e2e-resolute
     profiles: [developer]

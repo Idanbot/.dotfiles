@@ -92,6 +92,40 @@ expect() {
   fi
 }
 
+check_ubuntu_os_release() {
+  local expected_version="$1" expected_codename="$2"
+  (
+    . /etc/os-release
+    [[ "${ID:-}" == ubuntu &&
+      "${VERSION_ID:-}" == "$expected_version" &&
+      "${VERSION_CODENAME:-}" == "$expected_codename" ]]
+  )
+}
+
+check_apt_codename() {
+  local expected_codename="$1" wrong_codename="$2"
+  if [[ -f /etc/apt/sources.list.d/ubuntu.sources ]]; then
+    grep -Eq "^Suites:.*\\b${expected_codename}\\b" /etc/apt/sources.list.d/ubuntu.sources || return 1
+  fi
+  ! awk -v wrong="$wrong_codename" '
+    /^[[:space:]]*#/ { next }
+    $0 ~ ("(^|[^[:alnum:]_-])" wrong "($|[^[:alnum:]_-])") { found = 1 }
+    END { exit !found }
+  ' /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources 2>/dev/null
+}
+
+check_cloud_apt_sources() {
+  local expected_codename="$1"
+  [[ ! -e /etc/apt/sources.list.d/azure-cli.list ]] &&
+    [[ -f /etc/apt/sources.list.d/azure-cli.sources ]] &&
+    grep -Fxq "Suites: $expected_codename" /etc/apt/sources.list.d/azure-cli.sources &&
+    grep -Fxq 'Signed-By: /etc/apt/keyrings/microsoft.gpg' /etc/apt/sources.list.d/azure-cli.sources &&
+    [[ -f /usr/share/keyrings/cloud.google.gpg ]] &&
+    [[ -f /etc/apt/sources.list.d/google-cloud-sdk.list ]] &&
+    grep -Fq 'signed-by=/usr/share/keyrings/cloud.google.gpg' /etc/apt/sources.list.d/google-cloud-sdk.list &&
+    grep -Fq 'cloud-sdk main' /etc/apt/sources.list.d/google-cloud-sdk.list
+}
+
 printf 'profile=%s\nwsl=%s\npasses=%s\n' "$PROFILE" "${DOTFILES_WSL:-auto}" "$PASSES" >"$ARTIFACT_DIR/context.txt"
 env | sed -E 's/((TOKEN|PASSWORD|SECRET|KEY)=).*/\1[REDACTED]/I' | sort >"$ARTIFACT_DIR/environment.txt"
 printf 'phase\telapsed_ms\telapsed_seconds\telapsed_human\n' >"$ARTIFACT_DIR/install-timings.tsv"
@@ -117,8 +151,24 @@ for pass in $(seq 1 "$PASSES"); do
   if [[ -n "${E2E_EXPECT_PLATFORM:-}" ]]; then
     expect 'Run plan has an unexpected platform or profile' jq -e --arg platform "$E2E_EXPECT_PLATFORM" --arg profile "$PROFILE" \
       '.platform == $platform and .profile == $profile' "${latest_run%/*}/plan.json" >/dev/null
-    if [[ "$PROFILE" == full && "$E2E_EXPECT_PLATFORM" == ubuntu-26.04-native ]]; then
-      expect 'Azure CLI APT source must use Resolute' grep -Fxq 'Suites: resolute' /etc/apt/sources.list.d/azure-cli.sources
+    if [[ "$E2E_EXPECT_PLATFORM" =~ ^ubuntu-(24\.04|26\.04)- ]]; then
+      expected_version="${BASH_REMATCH[1]}"
+      if [[ "$expected_version" == 26.04 ]]; then
+        expected_codename=resolute
+        wrong_codename=noble
+      else
+        expected_codename=noble
+        wrong_codename=resolute
+      fi
+      expect "OS release must match Ubuntu $expected_version ($expected_codename)" \
+        check_ubuntu_os_release "$expected_version" "$expected_codename"
+      expect "APT sources must use $expected_codename without $wrong_codename leftovers" \
+        check_apt_codename "$expected_codename" "$wrong_codename"
+      plan_sections="$(jq -r '.sections' "${latest_run%/*}/plan.json")"
+      if [[ ",$plan_sections," == *,cloud,* ]]; then
+        expect "Cloud APT repositories must use signed $expected_codename definitions" \
+          check_cloud_apt_sources "$expected_codename"
+      fi
     fi
   fi
   expect 'Invalid version plan schema' jq -e '.schema == 1 and (.tools | type == "object")' "$latest_run" >/dev/null

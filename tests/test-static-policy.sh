@@ -50,20 +50,24 @@ else
   esac
 fi
 
-json_failed=0
-while IFS= read -r -d '' json_file; do
-  if ! jq empty "$json_file" >/dev/null; then
-    echo "    invalid JSON: ${json_file#$DOTFILES_DIR/}"
-    json_failed=1
-  fi
-done < <(
-  find "$DOTFILES_DIR" \
-    -path "$DOTFILES_DIR/.git" -prune -o \
-    -type f \
-    -name '*.json' \
-    -print0
-)
-if [[ $json_failed -eq 0 ]]; then
+check_json_files() {
+  local target_root="$1" json_failed=0 json_file
+  while IFS= read -r -d '' json_file; do
+    if ! jq empty "$json_file" >/dev/null; then
+      echo "    invalid JSON: ${json_file#"$target_root"/}"
+      json_failed=1
+    fi
+  done < <(
+    find "$target_root" \
+      \( -path "$target_root/.git" -o -path "$target_root/artifacts" \) -prune -o \
+      -type f \
+      -name '*.json' \
+      -print0
+  )
+  return "$json_failed"
+}
+
+if check_json_files "$DOTFILES_DIR"; then
   pass "JSON files parse cleanly"
 else
   fail "one or more JSON files are invalid"
@@ -112,7 +116,8 @@ else
   fail "keybinding doc is stale"
 fi
 
-if python3 - "$DOTFILES_DIR" <<'PYTEST'; then
+check_markdown_and_workflows() {
+  python3 - "$1" <<'PYTEST'
 from __future__ import annotations
 
 import re
@@ -125,10 +130,12 @@ failures: list[str] = []
 link_pattern = re.compile(r"(?<!!)\[[^\]\n]+\]\(([^)\n]+)\)")
 
 # Floating major/minor comments drift away from otherwise immutable SHA pins.
-for workflow in sorted((root / ".github/workflows").glob("*.yml")):
-    for number, line in enumerate(workflow.read_text().splitlines(), 1):
-        if re.search(r"uses:.*@[0-9a-f]{40}\s+#\s+v\d+(?:\.\d+)?\s*$", line):
-            failures.append(f"{workflow.relative_to(root)}:{number}: use an exact release version comment")
+workflows_dir = root / ".github/workflows"
+if workflows_dir.is_dir():
+    for workflow in sorted(workflows_dir.glob("*.yml")):
+        for number, line in enumerate(workflow.read_text().splitlines(), 1):
+            if re.search(r"uses:.*@[0-9a-f]{40}\s+#\s+v\d+(?:\.\d+)?\s*$", line):
+                failures.append(f"{workflow.relative_to(root)}:{number}: use an exact release version comment")
 
 
 def ignored_target(target: str) -> bool:
@@ -143,10 +150,10 @@ def ignored_target(target: str) -> bool:
 
 
 for markdown in sorted(root.rglob("*.md")):
-    if ".git" in markdown.parts:
+    relative = markdown.relative_to(root)
+    if ".git" in relative.parts or relative.parts[0] == "artifacts":
         continue
     text = markdown.read_text(encoding="utf-8")
-    relative = markdown.relative_to(root)
 
     fence_open = False
     for line in text.splitlines():
@@ -173,9 +180,41 @@ if failures:
         print(failure)
     raise SystemExit(1)
 PYTEST
+}
+
+if check_markdown_and_workflows "$DOTFILES_DIR"; then
   pass "Markdown local links and fenced code blocks are valid"
 else
   fail "Markdown link/style check failed"
+fi
+
+# Leftover diagnostics under artifacts/ must not break static checks, while
+# real invalid files outside artifacts/ must still fail closed.
+artifacts_fixture="$tmpdir/artifacts-fixture"
+mkdir -p "$artifacts_fixture/artifacts" "$artifacts_fixture/sub"
+cp "$DOTFILES_DIR/.yamllint.yml" "$artifacts_fixture/.yamllint.yml"
+printf '{"ok": true}\n' >"$artifacts_fixture/valid.json"
+printf '# Fixture\n' >"$artifacts_fixture/README.md"
+printf 'ok: true\n' >"$artifacts_fixture/valid.yaml"
+printf '{broken\n' >"$artifacts_fixture/artifacts/broken.json"
+printf '```\n[bad](missing.md)\n' >"$artifacts_fixture/artifacts/broken.md"
+printf 'bad: [unclosed\n' >"$artifacts_fixture/artifacts/broken.yaml"
+
+if check_json_files "$artifacts_fixture" &&
+  check_markdown_and_workflows "$artifacts_fixture" &&
+  (cd "$artifacts_fixture" && yamllint . >/dev/null); then
+  pass "artifacts/ leftovers do not break JSON, Markdown, or YAML checks"
+else
+  fail "artifacts/ exclusion regression failed"
+fi
+
+printf '{broken\n' >"$artifacts_fixture/sub/bad.json"
+printf '[bad](missing.md)\n' >"$artifacts_fixture/sub/bad.md"
+if ! check_json_files "$artifacts_fixture" >/dev/null 2>&1 &&
+  ! check_markdown_and_workflows "$artifacts_fixture" >/dev/null 2>&1; then
+  pass "invalid JSON and Markdown outside artifacts/ still fail closed"
+else
+  fail "static policy unexpectedly ignored invalid files outside artifacts/"
 fi
 
 if [[ $FAILED -gt 0 ]]; then

@@ -118,6 +118,49 @@ exit "$FIXTURE_EXIT"
     def test_repository_contracts(self):
         contracts.check(ROOT)
 
+    def test_contracts_runs_once_in_static(self):
+        registry = json.loads((ROOT / "tests/suites.json").read_text())
+        runners = []
+        for entry in registry["tests"]:
+            if entry.get("suite") != "static":
+                continue
+            text = (ROOT / entry["path"]).read_text()
+            if "scripts/ci/contracts.py" in text:
+                runners.append(entry["path"])
+        self.assertEqual(runners, ["tests/test-ci-graph.py"])
+
+    def test_cron_cadences_allow_valid_reschedules_and_reject_conflicts(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            copy_contract_fixture(root)
+            for name, expr in (
+                ("arm64-smoke.yml", "11 3 12 * *"),
+                ("grouped-upgrades.yml", "5 2 15 * *"),
+                ("native-vm-e2e.yml", "9 6 20 * *"),
+                ("version-audit.yml", "10 3 * * 2"),
+                ("vulnerability-audit.yml", "20 3 * * 0-1,3-6"),
+            ):
+                path = root / ".github/workflows" / name
+                workflow = contracts.load(path)
+                contracts.triggers(workflow)["schedule"] = [{"cron": expr}]
+                path.write_text(contracts.yaml.safe_dump(workflow))
+            contracts.check(root)
+
+            for name, expr in (
+                ("arm64-smoke.yml", "11 3 31 * *"),
+                ("vulnerability-audit.yml", "20 3 * * 0-6"),
+                ("vulnerability-audit.yml", "20 3 * * 0,3-6"),
+            ):
+                with self.subTest(name=name, expr=expr):
+                    path = root / ".github/workflows" / name
+                    saved = path.read_text()
+                    workflow = contracts.load(path)
+                    contracts.triggers(workflow)["schedule"] = [{"cron": expr}]
+                    path.write_text(contracts.yaml.safe_dump(workflow))
+                    with self.assertRaises(AssertionError):
+                        contracts.check(root)
+                    path.write_text(saved)
+
     def test_updater_tests_run_once_in_contracts(self):
         workflow = contracts.load(ROOT / ".github/workflows/ci-checks.yml")
         matrix = workflow["jobs"]["contracts"]["strategy"]["matrix"]["include"]
@@ -375,13 +418,42 @@ exit "$FIXTURE_EXIT"
             ),
             (
                 "arm64-smoke.yml",
+                "missing-26-04-arg",
+                lambda w: rewrite(
+                    w, "base", "UBUNTU_VERSION=26.04", "UBUNTU_VERSION=24.04"
+                ),
+            ),
+            (
+                "arm64-smoke.yml",
                 "emulated-run",
                 lambda w: rewrite(w, "smoke", "linux/arm64", "linux/amd64"),
             ),
             (
                 "arm64-smoke.yml",
-                "wrong-checksum",
-                lambda w: rewrite(w, "smoke", "sha256_arm64", "sha256_amd64"),
+                "hand-coded-url",
+                lambda w: rewrite(
+                    w,
+                    "smoke",
+                    '"$HOME/.local/bin/$binary" --version',
+                    'echo "https://github.com/getsops/sops/releases/download/v1/sops"',
+                ),
+            ),
+            (
+                "arm64-smoke.yml",
+                "missing-install-sh",
+                lambda w: rewrite(
+                    w,
+                    "smoke",
+                    "/dotfiles/scripts/install.sh",
+                    "/dotfiles/scripts/doctor.sh --quick",
+                ),
+            ),
+            (
+                "arm64-smoke.yml",
+                "missing-doctor",
+                lambda w: rewrite(
+                    w, "smoke", "/dotfiles/scripts/doctor.sh --acceptance", "true"
+                ),
             ),
             (
                 "arm64-smoke.yml",
@@ -669,10 +741,71 @@ exit "$FIXTURE_EXIT"
                     contracts.check(root)
 
 
-@unittest.skipUnless(
-    shutil.which("pwsh"), "PowerShell required for mocked WSL lifecycle"
-)
+def require_pwsh(env=None, which=shutil.which, in_docker=None):
+    if which("pwsh"):
+        return True
+    active_env = os.environ if env is None else env
+    inside_docker = (
+        Path("/.dockerenv").exists() if in_docker is None else in_docker
+    )
+    if (
+        active_env.get("DOTFILES_CI") == "true"
+        or active_env.get("GITHUB_ACTIONS") == "true"
+        or inside_docker
+    ):
+        raise AssertionError(
+            "pwsh is required in CI and the validator image so WslSafetyTests cannot skip silently"
+        )
+    return False
+
+
 class WslSafetyTests(unittest.TestCase):
+    def setUp(self):
+        if not require_pwsh():
+            self.skipTest("PowerShell required for mocked WSL lifecycle outside CI")
+
+    def test_require_pwsh_fails_closed_in_ci_or_docker(self):
+        for env, in_docker in (
+            ({"DOTFILES_CI": "true"}, False),
+            ({"GITHUB_ACTIONS": "true"}, False),
+            ({}, True),
+        ):
+            with self.subTest(env=env, in_docker=in_docker):
+                with self.assertRaises(AssertionError):
+                    require_pwsh(env=env, which=lambda _: None, in_docker=in_docker)
+        self.assertFalse(require_pwsh(env={}, which=lambda _: None, in_docker=False))
+        self.assertTrue(
+            require_pwsh(env={}, which=lambda _: "/usr/local/bin/pwsh", in_docker=False)
+        )
+
+    def test_wsl_setup_accepts_ubuntu_2404_and_2604(self):
+        report = self.run_harness("success")
+        setup = next(
+            c["stdin"]
+            for c in report["calls"]
+            if len(c["arguments"]) > 5
+            and c["arguments"][0] == "--distribution"
+            and c["arguments"][3] == "root"
+            and c["arguments"][5] == "bash"
+        )
+        version_line = next(
+            line for line in setup.splitlines() if "$VERSION_ID" in line
+        )
+        for os_id, version, expected in (
+            ("ubuntu", "24.04", True),
+            ("ubuntu", "26.04", True),
+            ("ubuntu", "22.04", False),
+            ("debian", "24.04", False),
+        ):
+            with self.subTest(os_id=os_id, version=version):
+                completed = subprocess.run(
+                    ["bash", "-euo", "pipefail", "-c", version_line],
+                    env={**os.environ, "ID": os_id, "VERSION_ID": version},
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual(completed.returncode == 0, expected, completed.stderr)
+
     def run_harness(self, scenario):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

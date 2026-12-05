@@ -1247,7 +1247,7 @@ a login shell:
 ./scripts/e2e-shell.sh
 ```
 
-The default is `--profile full --platform native --passes 1`. Two-pass runs also
+The default is `--profile full --platform native --ubuntu 24.04 --passes 1`. Two-pass runs also
 exercise the installer's `--full` alias and
 compare file hashes, modes, symlink targets, normalized install records, local
 history/overlays, configuration diffs, and replacement inventories. Volatile
@@ -1255,7 +1255,7 @@ run timestamps and logs are excluded from convergence checks. The validation
 result is available inside the shell as `DOTFILES_E2E_STATUS`; `0` means the
 automated checks passed. Exit the shell to delete the container. Redacted logs,
 run summaries, diagnostics, and timing data remain under
-`artifacts/full-false/`. A first full run can take several minutes and consume
+`artifacts/full-false-ubuntu-24.04-native/` (or the matching Ubuntu 26.04 / WSL directory). A first full run can take several minutes and consume
 several gigabytes because it installs the complete native workstation profile.
 
 Useful checks inside the validation shell:
@@ -1271,6 +1271,7 @@ dot workspace /dotfiles
 Useful variants:
 
 ```bash
+./scripts/e2e-shell.sh --ubuntu 26.04         # run on Ubuntu 26.04 (resolute)
 ./scripts/e2e-shell.sh --passes 2             # verify installer idempotency
 ./scripts/e2e-shell.sh --profile agent        # smaller agent workstation
 ./scripts/e2e-shell.sh --platform wsl         # simulated WSL behavior
