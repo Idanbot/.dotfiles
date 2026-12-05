@@ -174,6 +174,11 @@ class OfflineValidatorTests(unittest.TestCase):
             self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
             self.assertIn("already installed", completed.stdout)
 
+    def test_release_smoke_isolates_path_from_baked_validators(self):
+        script = (ROOT / "tests/test-github-release-tools.sh").read_text()
+        self.assertIn('export PATH="$DOTFILES_BIN_DIR:/usr/bin:/bin"', script)
+        self.assertNotIn('export PATH="$DOTFILES_BIN_DIR:$PATH"', script)
+
 
 @unittest.skipUnless(shutil.which("zstd"), "zstd required")
 class TransportTests(unittest.TestCase):

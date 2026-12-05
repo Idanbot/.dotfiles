@@ -12,7 +12,9 @@ export DOTFILES_STATE_DIR="$TMP_HOME/state"
 export DOTFILES_SOURCE_DIR="$DOTFILES_DIR"
 export DOTFILES_AGENT_REGISTRY="$TMP_HOME/.config/dotfiles/agents.yaml"
 mkdir -p "$DOTFILES_BIN_DIR"
-export PATH="$DOTFILES_BIN_DIR:$PATH"
+# Isolate PATH from baked validator tools (such as /usr/local/bin/starship)
+# so every release asset is genuinely downloaded, verified, and installed.
+export PATH="$DOTFILES_BIN_DIR:/usr/bin:/bin"
 
 # shellcheck source=scripts/lib.sh
 source "$DOTFILES_DIR/scripts/lib.sh"
