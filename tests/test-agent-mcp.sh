@@ -419,8 +419,8 @@ record_install() { :; }
 command_exists() { command -v "$1" >/dev/null 2>&1; }
 print_summary() { :; }
 '''
-helpers = (root / "scripts/lib/runtimes.sh").read_text()
-library += helpers[helpers.index("bounded_probe() {"):helpers.index("install_github_archive() {")]
+helpers = (root / "scripts/lib/versions.sh").read_text()
+library += helpers[helpers.index("bounded_probe() {"):]
 (fixture / "scripts/lib.sh").write_text(library)
 (fixture / "scripts/install-uv-tool.sh").write_text(
     'install_uv_tool() { record "uv-package $*"; }\n'

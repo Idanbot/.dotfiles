@@ -82,7 +82,7 @@ Live acceptance remains cold so caches cannot mask bootstrap prerequisites.
 Expose one `CI Result` that rejects failed, cancelled, or unexpectedly skipped
 required jobs. The heavy matrix is optional only when not requested. Include
 full-native alongside full-WSL acceptance. Grouped canaries recognize reusable
-job-name prefixes and require all five correlated heavy profiles to pass.
+job-name prefixes and require all six correlated heavy profiles to pass.
 
 Keep read-only audits, monthly write-enabled grouped upgrades, native VM, and
 opt-in real WSL distinct. Daily and weekly reports share implementation;
@@ -102,7 +102,7 @@ disjoint command shards and runs an explicit, validated WSL platform-smoke subse
 The checks gate remains mandatory before cold installs. Release smoke, native
 two-pass base, and recovery start in parallel. WSL two-pass base and interrupted
 resume move to scheduled/explicit heavy runs and grouped-upgrade canaries; all
-five existing heavy profiles remain required there, with three concurrent workers
+six heavy profiles remain required there, with three concurrent workers
 and fail-fast cancellation. Only extended non-PR runs aggregate performance
 history. Separate maintenance workflows own advisory discovery. Successful hosted
 logs are concise; full outputs and failure diagnostics remain available.

@@ -82,6 +82,66 @@ class ReadinessTests(unittest.TestCase):
                 env=os.environ.copy(), timeout=0.1)
         self.assertLess(time.monotonic() - started, 3)
 
+    def test_gcloud_requires_nonempty_config_or_credentials(self):
+        with tempfile.TemporaryDirectory() as home:
+            gcloud_dir = Path(home) / ".config/gcloud"
+            (gcloud_dir / "configurations").mkdir(parents=True)
+            (gcloud_dir / "credentials.db").touch()  # empty 0-byte file
+            with patch.object(readiness.shutil, "which", return_value="/fixture/tool"), \
+                    patch.dict(os.environ, {"CLOUDSDK_CONFIG": str(gcloud_dir)}, clear=False):
+                empty_report = readiness.inspect(home=home)
+            gcloud = next(row for row in empty_report["results"] if row["capability"] == "gcloud")
+            self.assertFalse(gcloud["configured"])
+            self.assertEqual(gcloud["state"], "installed")
+
+            # Unsafe active_config traversal stays unconfigured.
+            (gcloud_dir / "active_config").write_text("../escape\n")
+            with patch.object(readiness.shutil, "which", return_value="/fixture/tool"), \
+                    patch.dict(os.environ, {"CLOUDSDK_CONFIG": str(gcloud_dir)}, clear=False):
+                traversal_report = readiness.inspect(home=home)
+            self.assertFalse(
+                next(row for row in traversal_report["results"] if row["capability"] == "gcloud")["configured"]
+            )
+
+            # Real active_config + non-empty config file or credentials marks configured.
+            (gcloud_dir / "active_config").write_text("work-private\n")
+            (gcloud_dir / "configurations/config_work-private").write_text("project = private-proj\n")
+            with patch.object(readiness.shutil, "which", return_value="/fixture/tool"), \
+                    patch.dict(os.environ, {"CLOUDSDK_CONFIG": str(gcloud_dir)}, clear=False):
+                configured_report = readiness.inspect(home=home)
+            gcloud = next(row for row in configured_report["results"] if row["capability"] == "gcloud")
+            self.assertTrue(gcloud["configured"])
+            self.assertEqual(gcloud["state"], "configured")
+            self.assertNotIn("private-proj", json.dumps(configured_report))
+            self.assertNotIn("work-private", json.dumps(configured_report))
+            self.assertNotIn(home, json.dumps(configured_report))
+
+    def test_cloudflare_ignores_ssh_config_and_empty_dirs(self):
+        with tempfile.TemporaryDirectory() as home:
+            ssh_dir = Path(home) / ".ssh"
+            ssh_dir.mkdir()
+            (ssh_dir / "config").write_text("Host example\n  User alice\n")
+            cf_dir = Path(home) / ".cloudflared"
+            cf_dir.mkdir()
+            (cf_dir / "cert.pem").touch()
+            with patch.object(readiness.shutil, "which", return_value="/fixture/tool"), \
+                    patch.dict(os.environ, {"CLOUDFLARED_CONFIG": ""}, clear=False):
+                report = readiness.inspect(home=home)
+            ssh = next(row for row in report["results"] if row["capability"] == "ssh")
+            cf = next(row for row in report["results"] if row["capability"] == "cloudflare")
+            self.assertTrue(ssh["configured"])
+            self.assertFalse(cf["configured"])
+            self.assertEqual(cf["state"], "installed")
+
+            (cf_dir / "cert.pem").write_text("SYNTHETIC_ORIGIN_CERT\n")
+            with patch.object(readiness.shutil, "which", return_value="/fixture/tool"), \
+                    patch.dict(os.environ, {"CLOUDFLARED_CONFIG": ""}, clear=False):
+                configured = readiness.inspect(home=home)
+            cf = next(row for row in configured["results"] if row["capability"] == "cloudflare")
+            self.assertTrue(cf["configured"])
+            self.assertEqual(cf["state"], "configured")
+            self.assertNotIn("SYNTHETIC_ORIGIN_CERT", json.dumps(configured))
+
 
 if __name__ == "__main__":
     unittest.main()

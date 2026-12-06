@@ -12,7 +12,9 @@ keys, tokens, or encrypted secret payloads.
 ## Scope and Guarantees
 
 Current Ubuntu targets are 24.04 and 26.04 amd64/arm64 on native Linux and WSL2.
-Unsupported platforms fail before configuration is applied.
+Unsupported platforms fail before configuration is applied. A separate config-only
+`termux` SSH profile (`bash scripts/install.sh --profile termux [--print]`) deploys
+missing `~/.ssh/config` aliases on Android Termux without installing packages.
 
 On a fresh supported Ubuntu machine, one successful `--full` run installs the
 managed tools and deploys the shell, terminal, editor, and agent configuration.
@@ -140,6 +142,7 @@ workflow failures are visible in Actions and do not update the report.
 | `agent` | LLM/agent workstation | Developer plus AI CLI harnesses |
 | `cloud` | Infrastructure workstation | Developer plus container/cloud CLIs |
 | `full` | Complete native or WSL setup | All applicable sections |
+| `termux` | Config-only Android Termux SSH setup | Local checkout only; deploys missing `~/.ssh/config` aliases without packages (supports `--print`) |
 
 Selectors can extend or reduce a profile:
 
@@ -456,14 +459,18 @@ dot status                 repository, chezmoi, run, and ledger status
 dot diff                   preview managed changes
 dot sync [install flags]   fast-forward pull and reliable install
 dot doctor [flags]         health and acceptance checks
+dot preflight [args]       preview readiness, targets, ownership, and paths
 dot check-local --json     offline, code-only local checks; nothing uploaded
 dot receipt [args]         create or compare a software inventory receipt offline
 dot capture [args]         propose allowlisted settings as a private patch
-dot audit --installed     inspect observed-version CVEs; offline unless --online
+dot audit --installed      inspect observed-version CVEs; offline unless --online
 dot privacy                audit telemetry and nonessential traffic controls
+dot agent-addons [args]    opt in to one agent add-on for an explicit harness
+dot tools [args]           search the tools, languages, and agent catalog
+dot catalog [args]         alias for tools; use --pick for an fzf preview picker
 dot profile [name]         read or set the machine profile
 dot logs [run-id]          list or follow bootstrap logs
-dot backup                 list config backups
+dot backup [list|verify <id>|prune [count]]  list, verify, or prune config backups
 dot restore <id>           restore a config backup
 dot cache status           inspect the verified download cache
 dot cache prune [days]     remove verified downloads unused for DAYS
@@ -919,10 +926,10 @@ nonregular destinations are preserved without adoption. Unchanged owned files
 are no-ops; authorized updates retain checksum verification and scoped rollback.
 
 APT signing keys are verified by fingerprint. GitHub Actions are pinned by
-commit SHA. Every push and pull request publishes a non-mutating version and
-checksum report. The weekly audit publishes the same report without changing
-the repository and refreshes one standing **Latest stable upgrade recommendations**
-issue, editing its body instead of adding comments or opening per-tool issues.
+commit SHA. The weekly audit and manual `version-audit.yml` runs publish a
+non-mutating version, checksum, and CVE report without changing
+the repository (routine push/PR bootstrap CI does not duplicate it) and refresh
+one standing **Latest stable upgrade recommendations** issue, editing its body instead of adding comments or opening per-tool issues.
 This includes newer release lines outside automatic update policy, with explicit
 unknown/manual-review entries where no resolver is available. Once a month, one workflow applies all fully verified updates
 to the stable `automation/grouped-tool-upgrades` branch and creates or refreshes

@@ -127,8 +127,8 @@ if runtime_is_current node "$NODE_VERSION" "$NODE_CURRENT"; then
     "$(readlink -f "$HOME/.local/bin/node")" == "$NODE_ROOT/bin/node" &&
     "$(extract_version "$NODE_CURRENT")" == "$NODE_VERSION" ]] &&
     target_is_owned "$NODE_ROOT" && target_is_owned "$HOME/.local/bin/node"; then
-    assert_owned_target "$NODE_ROOT" || exit 1
-    assert_owned_target "$HOME/.local/bin/node" || exit 1
+    assert_canonical_parent "$NODE_ROOT" || exit 1
+    assert_canonical_parent "$HOME/.local/bin/node" || exit 1
     for binary in npm npx; do
       if [[ ! -e "$HOME/.local/bin/$binary" && ! -L "$HOME/.local/bin/$binary" &&
         -x "$NODE_ROOT/bin/$binary" ]]; then
@@ -169,7 +169,7 @@ elif ! version_ge "$NPM_CURRENT" "$NPM_VERSION"; then
     log_warn "Preserving externally managed Node.js/npm; npm ${NPM_CURRENT:-unknown} update to $NPM_VERSION skipped"
   else
     log_info "Installing npm $NPM_VERSION into the managed Node.js runtime"
-    assert_owned_target "$NODE_ROOT"
+    assert_canonical_parent "$NODE_ROOT" || exit 1
     tmpdir="$(mktemp -d)"
     cp -a "$NODE_ROOT" "$tmpdir/runtime"
     PATH="$tmpdir/runtime/bin:$PATH" "$tmpdir/runtime/bin/npm" \

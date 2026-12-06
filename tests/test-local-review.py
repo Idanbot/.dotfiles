@@ -696,6 +696,67 @@ class LocalReviewTests(unittest.TestCase):
         )
         self.assertEqual(advisories, offline["tools"][0]["advisories"])
 
+    def test_receipt_recognizes_managed_apt_aws_and_dpkg_gcm_receipts(self):
+        sysbin = Path(self.temp.name) / "sysbin"
+        sysbin.mkdir()
+        aws_tree = Path(self.temp.name) / "opt/aws-cli/v2/current/bin"
+        aws_tree.mkdir(parents=True)
+        for tool_path in (
+            sysbin / "jq",
+            sysbin / "fdfind",
+            sysbin / "git-credential-manager",
+            aws_tree / "aws",
+        ):
+            tool_path.write_text("#!/bin/sh\necho 1.0.0\n")
+            tool_path.chmod(0o755)
+        aws_link = sysbin / "aws"
+        aws_link.symlink_to(aws_tree / "aws")
+
+        # Home override must stay external-or-unrecorded even when apt receipt exists.
+        home_override = self.home / ".local/bin/batcat"
+        home_override.parent.mkdir(parents=True, exist_ok=True)
+        home_override.write_text("#!/bin/sh\necho 0.24.0\n")
+        home_override.chmod(0o755)
+
+        (self.state / "installed.tsv").write_text(
+            "\n".join(
+                [
+                    "jq\t1.7.1\tapt\tjq\tcore\t2026-12-01T00:00:00Z",
+                    "fd-find\t9.0.0\tapt\tfd-find\tterminal\t2026-12-01T00:00:00Z",
+                    "bat\t0.24.0\tapt\tbat\tterminal\t2026-12-01T00:00:00Z",
+                    f"aws\t2.36.7\taws-installer\t{aws_tree.parent.parent}\tcloud\t2026-12-01T00:00:00Z",
+                    "git-credential-manager\t2.8.0\tdpkg:gcm\tgcm\tsystem\t2026-12-01T00:00:00Z",
+                ]
+            )
+            + "\n"
+        )
+        self.env["PATH"] = f"{self.home / '.local/bin'}:{sysbin}:/bin"
+        result = self.cli("receipt", "create")
+        self.assertEqual(0, result.returncode, result.stderr)
+        by_id = {item["id"]: item for item in json.loads(result.stdout)["tools"]}
+        self.assertEqual("recorded-unverified", by_id["core.jq"]["management"])
+        self.assertEqual("recorded-unverified", by_id["core.fd"]["management"])
+        self.assertEqual("recorded-unverified", by_id["cloud.aws_cli"]["management"])
+        self.assertEqual("recorded-unverified", by_id["system.git_credential_manager"]["management"])
+        self.assertEqual("external-or-unrecorded", by_id["core.bat"]["management"])
+
+    def test_capture_settings_exist_in_source_templates(self):
+        sys.path.insert(0, str(ROOT / "scripts"))
+        from dotfiles import capture
+
+        self.assertNotIn("directory.truncate_to_repo", capture.SETTINGS["starship"])
+        listing = self.cli("capture", "--list")
+        self.assertEqual(0, listing.returncode, listing.stderr)
+        self.assertNotIn("directory.truncate_to_repo", listing.stdout)
+        for target, (_local, relative) in capture.TARGETS.items():
+            lines = (ROOT / relative).read_text().splitlines(keepends=True)
+            locations = capture.template_lines(target, lines)
+            self.assertEqual(
+                set(capture.SETTINGS[target]),
+                set(locations),
+                f"Mismatch between SETTINGS and template lines for {target}",
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

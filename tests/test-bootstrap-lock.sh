@@ -90,7 +90,7 @@ EOF
 printf '#!/bin/sh\nexit 0\n' >"$lifecycle_bin/apt-get"
 chmod 755 "$lifecycle_bin/sudo" "$lifecycle_bin/apt-get"
 mkdir -p "$lifecycle_source/scripts/lib"
-cp "$DOTFILES_DIR/scripts/lib/state-lock.sh" "$lifecycle_source/scripts/lib/"
+cp "$DOTFILES_DIR/scripts/lib/state-lock.sh" "$DOTFILES_DIR/scripts/lib/redact.sh" "$lifecycle_source/scripts/lib/"
 cp -a "$DOTFILES_DIR/.chezmoiscripts/." "$lifecycle_source/.chezmoiscripts/"
 cp -a "$DOTFILES_DIR/profiles" "$lifecycle_source/"
 cp "$DOTFILES_DIR/.chezmoi.yaml.tmpl" "$lifecycle_source/.chezmoi.yaml.tmpl"

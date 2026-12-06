@@ -12,6 +12,33 @@ require_sudo
 # Install zsh
 apt_install zsh
 
+# Migrate legacy Oh-My-Zsh cleanup (formerly orphaned 02a/02b scripts) into the
+# registered zsh section using private state paths and shared platform detection.
+legacy_root="$(managed_state_root)/legacy"
+if [[ -d "$HOME/.oh-my-zsh/plugins/pass-cli" ]]; then
+  ensure_private_directory "$legacy_root"
+  legacy_pass_cli="$legacy_root/omz-pass-cli-$(date +%Y%m%d%H%M%S)"
+  mv "$HOME/.oh-my-zsh/plugins/pass-cli" "$legacy_pass_cli"
+  log_info "Preserved stale pass-cli files at $legacy_pass_cli"
+fi
+
+if is_wsl && [[ -d "$HOME/.oh-my-zsh" ]]; then
+  omz_root="$HOME/.oh-my-zsh"
+  omz_state_backup="$legacy_root/omz-state-$(date +%Y%m%d%H%M%S)"
+  if [[ -d "$omz_root/.git" ]]; then
+    ensure_private_directory "$omz_state_backup"
+    mv "$omz_root/.git" "$omz_state_backup/git"
+    log_info "Preserved stale Oh-My-Zsh .git dir at $omz_state_backup/git"
+  fi
+  for state_file in MERGE_HEAD MERGE_MSG MERGE_MODE CHERRY_PICK_HEAD index.lock; do
+    if [[ -f "$omz_root/$state_file" ]]; then
+      ensure_private_directory "$omz_state_backup"
+      mv "$omz_root/$state_file" "$omz_state_backup/$state_file"
+      log_info "Preserved $omz_root/$state_file"
+    fi
+  done
+fi
+
 # Oh-My-Zsh is handled by .chezmoiexternal.yaml (downloaded as archive)
 # Zsh plugins (fzf-tab, autosuggestions, syntax-highlighting, you-should-use)
 # are also handled by .chezmoiexternal.yaml

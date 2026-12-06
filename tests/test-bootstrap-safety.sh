@@ -62,6 +62,78 @@ else
   pass "clean config status still converges checksum-pinned externals"
 fi
 
+# Unified log redaction across install.sh fallback, logging.sh, conflicts.sh, and e2e-report.sh.
+awk '/^  # Standalone fallback mirroring scripts\/lib\/redact\.sh/ { f = 1; next } /^  \}$/ && f { print; exit } f { print }' \
+  "$INSTALL" >"$temporary/install-redact.sh"
+[[ -s "$temporary/install-redact.sh" ]]
+redact_sample=$'\033[31mtoken=tok-secret-1\033[0m\napi_key = key-secret-2\npassword: pw-secret-3\nAuthorization: Bearer bear-secret-4\nauthorization=bearer bear-secret-5\nBearer bear-secret-6'
+redact_lib_out="$(printf '%s\n' "$redact_sample" | bash -c 'source "$1/scripts/lib/redact.sh"; redact_sensitive_output --strip-ansi' _ "$DOTFILES_DIR")"
+redact_install_out="$(printf '%s\n' "$redact_sample" | bash -c 'source "$1"; redact_sensitive_output --strip-ansi' _ "$temporary/install-redact.sh")"
+[[ "$redact_lib_out" == "$redact_install_out" ]]
+redact_mgr_out="$(printf '%s\n' "$redact_sample" | bash -c 'source "$1/scripts/environment.sh"; source "$1/scripts/lib/logging.sh"; redact_manager_output' _ "$DOTFILES_DIR")"
+[[ "$redact_mgr_out" == "$redact_lib_out" ]]
+for out in "$redact_lib_out" "$redact_mgr_out"; do
+  ! grep -Eq 'tok-secret-1|key-secret-2|pw-secret-3|bear-secret-4|bear-secret-5|bear-secret-6' <<<"$out"
+  grep -Fq 'token=[REDACTED]' <<<"$out"
+  grep -Fq 'api_key = [REDACTED]' <<<"$out"
+  grep -Fq 'password: [REDACTED]' <<<"$out"
+  grep -Fq 'Authorization: Bearer [REDACTED]' <<<"$out"
+  grep -Fq 'authorization=bearer [REDACTED]' <<<"$out"
+  grep -Fq 'Bearer [REDACTED]' <<<"$out"
+done
+! grep -Fq $'\033' <<<"$redact_lib_out"
+
+# Unified JSONL event schema: install.sh, logging.sh, and install-policy.py all use "section".
+awk '/^json_escape\(\)/ { block = 1 } /^on_error\(\)/ { block = 0 } block' \
+  "$INSTALL" >"$temporary/write-event.sh"
+event_check="$temporary/unified-events.jsonl"
+(
+  # Used by the sourced write_event helper.
+  # shellcheck disable=SC2034
+  EVENT_LOG="$event_check"
+  # shellcheck disable=SC2034
+  DOTFILES_RUN_ID="run-fixture"
+  # shellcheck disable=SC2034
+  CURRENT_STAGE="stage-fixture"
+  source "$temporary/write-event.sh"
+  write_event warn "installer message"
+)
+(
+  export DOTFILES_EVENT_LOG="$event_check" DOTFILES_RUN_ID="run-fixture" DOTFILES_SECTION="lib-fixture"
+  source "$DOTFILES_DIR/scripts/environment.sh"
+  source "$DOTFILES_DIR/scripts/lib/logging.sh"
+  emit_event info "library message"
+)
+DOTFILES_EVENT_LOG="$event_check" DOTFILES_RUN_ID="run-fixture" python3 -c '
+import importlib.util, json, sys
+from pathlib import Path
+root = Path(sys.argv[1])
+sys.path.insert(0, str(root / "scripts"))
+spec = importlib.util.spec_from_file_location("install_policy", root / "scripts/install-policy.py")
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+mod.say("INFO", "policy message", section="policy-fixture")
+' "$DOTFILES_DIR" >/dev/null
+python3 - "$event_check" <<'PY'
+import json, sys
+rows = [json.loads(line) for line in open(sys.argv[1], encoding="utf-8")]
+assert len(rows) == 3, rows
+assert [r["section"] for r in rows] == ["stage-fixture", "lib-fixture", "policy-fixture"], rows
+assert all("stage" not in r for r in rows), rows
+PY
+
+# backup.sh status_path strips CRLF line endings cleanly.
+crlf_home="$temporary/crlf-home"
+crlf_state="$temporary/crlf-state"
+mkdir -p "$crlf_home" "$crlf_state"
+printf 'crlf-content\n' >"$crlf_home/.zshrc"
+printf 'MM .zshrc\r\n' >"$temporary/crlf-status.txt"
+HOME="$crlf_home" DOTFILES_STATE_DIR="$crlf_state" \
+  "$BACKUP" create --status-file "$temporary/crlf-status.txt" --run-id crlf-test >/dev/null
+crlf_manifest="$(find "$crlf_state/backups" -name manifest.tsv -print -quit)"
+[[ -n "$crlf_manifest" ]]
+python3 -c 'import sys; data = open(sys.argv[1], "rb").read(); assert b"\r" not in data and b".zshrc\t" in data' "$crlf_manifest"
+
 # Execute the actual recap and orchestrator loggers, using synthetic events only.
 awk '/^print_run_diagnostics\(\)/ { block = 1 } /^setup_run_state$/ { block = 0 } block' \
   "$INSTALL" >"$temporary/diagnostics.sh"

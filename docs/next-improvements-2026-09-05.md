@@ -32,10 +32,9 @@ refer to the baseline locations and may have shifted during implementation.
 
 ## Implementation Status
 
-All ten areas now have code changes and regression coverage in this working
-tree. This is not a claim of a deployed fix or a green GitHub run for these
-uncommitted changes. Testing used Docker, without touching host configuration,
-credentials, or workspaces.
+All ten areas were implemented and covered by Docker regression suites after that
+baseline review. Testing uses disposable Docker containers without touching host
+configuration, credentials, or workspaces.
 
 | Rank | Implemented | Verification |
 | --- | --- | --- |
@@ -69,10 +68,11 @@ credentials, or workspaces.
   matrix, and the supervised live grouped-upgrade dispatch still require CI or
   explicit environment acceptance. No automatic secret handling was added.
 
-See [Reliability and Operations](reliability.md) and the README for updated
-conflict, recovery, ownership, and reconciliation behavior. New Python harness
-and canary tests are wired into the Docker workspace CI job; expanded existing
-tests remain in their existing gates.
+See [Reliability and Operations](reliability.md) and the
+[Operations Handbook](handbook.md) for updated conflict, recovery, ownership, and
+reconciliation behavior. These regression tests are registered in
+[tests/suites.json](../tests/suites.json) and executed through the Docker CI
+suites.
 
 Additional integration findings fixed while validating this work:
 

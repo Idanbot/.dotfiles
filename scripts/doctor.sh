@@ -198,7 +198,7 @@ check_instruction_link() {
     result pass "$label" "$path -> $canonical"
   else
     result fail "$label" "$path does not resolve to $canonical" \
-      "rerun chezmoi apply to restore shared agent instructions"
+      "rerun dot sync (or scripts/install.sh --only ai) to restore shared agent instructions"
   fi
 }
 

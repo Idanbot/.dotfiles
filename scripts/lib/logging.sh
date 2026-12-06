@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 # Internal logging helpers; source scripts/lib.sh as the public entry point.
 
+if ! declare -F redact_sensitive_output >/dev/null 2>&1; then
+  # shellcheck source=scripts/lib/redact.sh
+  source "$(dirname "${BASH_SOURCE[0]}")/redact.sh"
+fi
+
 if terminal_supports_color; then
   RED=$'\033[0;31m'
   GREEN=$'\033[0;32m'
@@ -88,8 +93,7 @@ log_step() {
 }
 
 redact_manager_output() {
-  sed -E -e $'s/\033\\[[0-9;]*[[:alpha:]]//g' \
-    -e 's/((token|password|secret|api[_-]?key)[=:][[:space:]]*)[^[:space:]]+/\1[REDACTED]/Ig'
+  redact_sensitive_output --strip-ansi
 }
 
 # Keep native progress noise in the existing run log, not the full-install console.

@@ -1,6 +1,7 @@
 # Repository Guide
 
-This repo bootstraps a personal Ubuntu 24.04 native/WSL development environment.
+This repo bootstraps a personal Ubuntu 24.04/26.04 native/WSL development environment
+(plus a separate config-only Termux SSH entry point).
 Preserve existing installations, local configuration, shell history and credentials.
 
 ## Engineering Rules

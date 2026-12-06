@@ -24,7 +24,6 @@ SETTINGS = {
         "command_timeout": (1, 30000),
         "scan_timeout": (1, 30000),
         "directory.truncation_length": (0, 100),
-        "directory.truncate_to_repo": (True, False),
         "azure.disabled": (True, False),
         "status.disabled": (True, False),
         "time.disabled": (True, False),

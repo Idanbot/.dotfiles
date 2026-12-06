@@ -97,4 +97,42 @@ DOTFILES_REPLACE_BINARIES=fixture-runtime managed_link "$temporary/new-link-targ
 backup="$(find "$DOTFILES_STATE_DIR/binary-backups" -name fixture-link -type f)"
 [[ "$(sh "$backup")" == old ]]
 target_is_owned "$HOME/.local/bin/fixture-link"
+
+# Failed install_github_archive / install_github_binary clean up $tmpdir and never leak.
+(
+  fail_tmp="$temporary/fail-tmpdir"
+  mkdir -p "$fail_tmp"
+  export TMPDIR="$fail_tmp"
+  download_verified() { return 1; }
+  if install_github_archive gh-fail cli/cli v2.0.0 gh.tar.gz gh fixture 'gh --version'; then
+    printf 'Expected archive download failure\n' >&2
+    exit 1
+  fi
+  [[ -z "$(find "$fail_tmp" -mindepth 1 -print)" ]]
+  if install_github_binary bin-fail cli/cli v2.0.0 gh.bin gh fixture 'gh --version'; then
+    printf 'Expected binary download failure\n' >&2
+    exit 1
+  fi
+  [[ -z "$(find "$fail_tmp" -mindepth 1 -print)" ]]
+)
+
+# Identical external binary preserved by install_managed_binary is counted as _PRESERVED, not _INSTALLED.
+(
+  ext_tmp="$temporary/ext-preserve"
+  mkdir -p "$ext_tmp/home/.local/bin" "$ext_tmp/payload" "$ext_tmp/tmp"
+  export HOME="$ext_tmp/home" DOTFILES_STATE_DIR="$ext_tmp/state" TMPDIR="$ext_tmp/tmp"
+  export DOTFILES_BIN_DIR="$HOME/.local/bin"
+  unset DOTFILES_REPLACE_BINARIES DOTFILES_VERSION_PLAN
+  export PATH="/usr/bin:/bin"
+  printf '#!/bin/sh\necho "ext 1.0.0"\n' >"$HOME/.local/bin/extbinary"
+  chmod +x "$HOME/.local/bin/extbinary"
+  cp "$HOME/.local/bin/extbinary" "$ext_tmp/payload/extbinary"
+  download_verified() { cp "$ext_tmp/payload/extbinary" "$2"; }
+  _INSTALLED=0 _UPGRADED=0 _PRESERVED=0 _SKIPPED=0
+  install_github_binary extbinary example/ext v1.0.0 extbinary extbinary sha256:unused 'extbinary --version'
+  [[ "$_PRESERVED" -eq 1 && "$_INSTALLED" -eq 0 && "$_UPGRADED" -eq 0 ]]
+  [[ ! -e "$DOTFILES_STATE_DIR/installed.tsv" ]]
+  [[ -z "$(find "$TMPDIR" -mindepth 1 -print)" ]]
+)
+
 printf 'Legacy binary preservation and explicit upgrade tests passed\n'

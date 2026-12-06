@@ -30,6 +30,7 @@ safe_relative_path() {
 
 status_path() {
   local line="$1" path
+  line="${line%$'\r'}"
   path="${line:3}"
   path="${path#"${path%%[![:space:]]*}"}"
   printf '%s\n' "$path"

@@ -373,6 +373,27 @@ print('isolated 1.2.3')
         self.assertIn('proxycommand "$HOME/.local/bin/cloudflare-ssh" proxy "%h" "%n"\n', result.stdout)
         self.assertIn("proxyusefdpass yes\n", result.stdout)
 
+    def test_fd_and_bat_probe_both_command_names_and_dot_privacy_has_no_audit(self):
+        entries = {entry["id"]: entry for entry in catalog.catalog()}
+        self.assertEqual(entries["core.fd"]["commands"], ["fd", "fdfind"])
+        self.assertEqual(entries["core.bat"]["commands"], ["bat", "batcat"])
+        for ident, preferred, fallback in (
+            ("core.fd", "fd", "fdfind"),
+            ("core.bat", "bat", "batcat"),
+        ):
+            bindir = Path(self.temp.name) / f"bin-{preferred}"
+            bindir.mkdir(parents=True)
+            (bindir / fallback).write_text("#!/bin/sh\necho 1.0\n")
+            (bindir / fallback).chmod(0o755)
+            with patch.dict(os.environ, {"PATH": str(bindir)}):
+                self.assertEqual(catalog.locate(entries[ident]), (fallback, str(bindir / fallback)))
+                (bindir / preferred).write_text("#!/bin/sh\necho 2.0\n")
+                (bindir / preferred).chmod(0o755)
+                self.assertEqual(catalog.locate(entries[ident]), (preferred, str(bindir / preferred)))
+        privacy_examples = [ex["command"] for ex in entries["ai_tools.dot_privacy"]["examples"]]
+        self.assertIn("dot-privacy", privacy_examples)
+        self.assertTrue(all("dot-privacy audit" not in cmd for cmd in privacy_examples))
+
 
 unittest.main(argv=[sys.argv[0]], verbosity=2)
 PYTEST

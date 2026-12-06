@@ -5,6 +5,8 @@
 # shell options so it can inherit the caller's strict-mode settings.
 # shellcheck source=scripts/chezmoi-network.sh
 source "$(dirname "${BASH_SOURCE[0]}")/chezmoi-network.sh"
+# shellcheck source=scripts/lib/redact.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/redact.sh"
 
 dotfiles_conflict_status_path() {
   local line="$1" path
@@ -23,7 +25,7 @@ dotfiles_conflict_destination_modified() {
 }
 
 dotfiles_conflict_diff() {
-  local source="$1" rel="$2" limit="${3:-160}" output status=0 line count=0 total
+  local source="$1" rel="$2" limit="${3:-160}" output status=0 total
   output="$(chezmoi diff --source="$source" "$HOME/$rel" 2>&1)" || status=$?
   if [[ -z "$output" ]]; then
     printf 'diff unavailable (chezmoi exit %s)\n' "$status"
@@ -31,15 +33,7 @@ dotfiles_conflict_diff() {
   fi
 
   total="$(wc -l <<<"$output" | tr -d ' ')"
-  while IFS= read -r line; do
-    ((count++)) || true
-    ((count <= limit)) || break
-    line="$(printf '%s\n' "$line" | sed -E \
-      -e 's/((token|password|secret|api[_-]?key)[[:space:]]*[=:][[:space:]]*)[^[:space:]]+/\1[REDACTED]/Ig' \
-      -e 's/((authorization)[[:space:]]*[=:][[:space:]]*(bearer[[:space:]]+)?)[^[:space:]]+/\1[REDACTED]/Ig' \
-      -e 's/(bearer[[:space:]]+)[^[:space:]]+/\1[REDACTED]/Ig')"
-    printf '%s\n' "$line"
-  done <<<"$output"
+  awk -v limit="$limit" 'NR <= limit' <<<"$output" | redact_sensitive_output
   if ((total > limit)); then
     printf '... %s more diff line(s); run chezmoi diff %s for the full diff\n' \
       "$((total - limit))" "$rel"

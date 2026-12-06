@@ -217,6 +217,47 @@ else
   fail "static policy unexpectedly ignored invalid files outside artifacts/"
 fi
 
+# Reconciled docs and catalog accuracy contracts.
+if [[ "$(wc -l <"$DOTFILES_DIR/AGENTS.md")" -le 60 ]] &&
+  grep -Fq '24.04' "$DOTFILES_DIR/AGENTS.md" &&
+  grep -Fq '26.04' "$DOTFILES_DIR/AGENTS.md"; then
+  pass "AGENTS.md covers Ubuntu 24.04/26.04 concisely"
+else
+  fail "AGENTS.md missing Ubuntu 24.04/26.04 coverage or grew too long"
+fi
+
+if ! grep -Fq 'Push/PR CI and the weekly version audit publish' "$DOTFILES_DIR/docs/architecture.md" &&
+  ! grep -Fq 'Every push and pull request publishes a non-mutating version and' "$DOTFILES_DIR/docs/handbook.md"; then
+  pass "architecture and handbook agree that routine push/PR CI does not publish version reports"
+else
+  fail "architecture or handbook still claims push/PR CI publishes version reports"
+fi
+
+if grep -Fq 'termux' "$DOTFILES_DIR/docs/handbook.md" &&
+  grep -Fq 'dot preflight' "$DOTFILES_DIR/docs/handbook.md" &&
+  grep -Fq 'dot agent-addons' "$DOTFILES_DIR/docs/handbook.md" &&
+  grep -Fq 'dot tools' "$DOTFILES_DIR/docs/handbook.md" &&
+  grep -Fq 'dot catalog' "$DOTFILES_DIR/docs/handbook.md" &&
+  grep -Fq 'dot backup [list|verify' "$DOTFILES_DIR/docs/handbook.md"; then
+  pass "handbook documents Termux profile and current dot subcommands"
+else
+  fail "handbook omits Termux profile or current dot subcommands"
+fi
+
+if ! grep -Fq 'five correlated heavy profiles' "$DOTFILES_DIR/docs/adr/0009-shared-policy-and-ci-suites.md" &&
+  ! grep -Fq 'five existing heavy profiles' "$DOTFILES_DIR/docs/adr/0009-shared-policy-and-ci-suites.md" &&
+  grep -Fq 'six correlated heavy profiles' "$DOTFILES_DIR/docs/adr/0009-shared-policy-and-ci-suites.md"; then
+  pass "ADR 0009 matches the six heavy E2E profiles"
+else
+  fail "ADR 0009 heavy profile count is stale"
+fi
+
+if ! grep -Fq 'dot-privacy audit' "$DOTFILES_DIR/dot_config/dotfiles/catalog.json"; then
+  pass "catalog.json does not advertise nonexistent dot-privacy audit"
+else
+  fail "catalog.json still references nonexistent dot-privacy audit"
+fi
+
 if [[ $FAILED -gt 0 ]]; then
   echo -e "\n${RED}${BOLD}STATIC POLICY TEST FAILED${NC}"
   exit 1

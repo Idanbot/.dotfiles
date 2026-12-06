@@ -87,7 +87,7 @@ publication_directory_id() {
 # Bind approval to one parent and destination, not just to a name. The last
 # check rehashes owned payloads so in-place edits inside a tree are also seen.
 publication_state() {
-  local destination="$1" takeover="$2" parent identity digest stamp
+  local destination="$1" takeover="$2" verified_owned="${3:-false}" parent identity digest stamp
   parent="$(publication_directory_id "$(dirname "$destination")")" || return 1
   if [[ ! -e "$destination" && ! -L "$destination" ]]; then
     [[ "$takeover" == false ]] || return 1
@@ -99,7 +99,9 @@ publication_state() {
     [[ -f "$destination" || -L "$destination" ]] || return 1
     digest="$(managed_target_digest "$destination")" || return 1
   else
-    assert_owned_target "$destination" || return 1
+    if [[ "$verified_owned" != true ]]; then
+      assert_owned_target "$destination" || return 1
+    fi
     stamp="$(ownership_stamp "$destination")"
     digest="$(<"$stamp")" || return 1
   fi
@@ -148,7 +150,7 @@ install_managed_file() (
     return 0
   fi
   mkdir -p "$(dirname "$destination")" || return 1
-  authorized="$(publication_state "$destination" false)" || return 1
+  authorized="$(publication_state "$destination" false true)" || return 1
   temporary="$(mktemp -d "$(dirname "$destination")/.dotfiles-file.XXXXXX")" || return 1
   stage_id="$(publication_directory_id "$temporary")" || return 1
   trap 'cleanup_publication "$?" "$temporary" "$destination" "$changed" "$committed" "$stage_id"' EXIT
@@ -241,7 +243,7 @@ cleanup_publication() {
 install_managed_binary() (
   local src="$1" binary="$2" version="${3:-unknown}" owner="${4:-managed-binary}"
   local bin_dir="${DOTFILES_BIN_DIR:-$HOME/.local/bin}" dest temporary backup="" takeover=false
-  local changed=false committed=false unchanged=false authorized stage_id
+  local changed=false committed=false unchanged=false verified_owned=false authorized stage_id
   local -a smoke
   managed_operation_lock || return 1
   dest="$bin_dir/$binary"
@@ -250,8 +252,10 @@ install_managed_binary() (
   if [[ -f "$dest" && -x "$dest" && ! -L "$dest" ]] && cmp -s "$src" "$dest"; then
     if target_is_owned "$dest"; then
       unchanged=true
+      verified_owned=true
     elif ! binary_replacement_requested "$binary"; then
       log_warn "Preserving identical external $binary without adopting ownership"
+      [[ -z "${DOTFILES_BINARY_RESULT_FILE:-}" ]] || printf 'preserved\n' >"$DOTFILES_BINARY_RESULT_FILE"
       return 0
     fi
   fi
@@ -262,7 +266,7 @@ install_managed_binary() (
     [[ "$(realpath -m -- "$bin_dir")" == "$bin_dir" ]] || return 1
     takeover=true
   fi
-  authorized="$(publication_state "$dest" "$takeover")" || return 1
+  authorized="$(publication_state "$dest" "$takeover" "$verified_owned")" || return 1
   temporary="$(mktemp -d "$bin_dir/.dotfiles-binary.XXXXXX")" || return 1
   stage_id="$(publication_directory_id "$temporary")" || return 1
   trap 'cleanup_publication "$?" "$temporary" "$dest" "$changed" "$committed" "$stage_id"' EXIT
@@ -292,6 +296,13 @@ install_managed_binary() (
   [[ "$unchanged" == true ]] || mv -Tf -- "$temporary/new" "$dest" || return 1
   record_install "$binary" "$version" "$owner" "$dest" || return 1
   committed=true
+  if [[ -n "${DOTFILES_BINARY_RESULT_FILE:-}" ]]; then
+    if [[ "$unchanged" == true ]]; then
+      printf 'unchanged\n' >"$DOTFILES_BINARY_RESULT_FILE"
+    else
+      printf 'installed\n' >"$DOTFILES_BINARY_RESULT_FILE"
+    fi
+  fi
 )
 
 install_managed_tree() (
@@ -326,7 +337,7 @@ install_managed_tree() (
 install_managed_app() (
   local source="$1" destination="$2" tool="$3" version="$4" owner="$5" probe="$6"
   shift 6
-  local temporary root path stamp index name backup stage_id takeover committed=false changed=false ledger_fd
+  local temporary root path stamp index name backup stage_id takeover verified_owned committed=false changed=false ledger_fd
   local -a paths=("$destination") names=("$tool")
   local -a takeovers=() states=() approvals=()
   managed_operation_lock || return 1
@@ -342,13 +353,18 @@ install_managed_app() (
   for index in "${!paths[@]}"; do
     path="${paths[$index]}"
     takeover=false
+    verified_owned=false
     if [[ "$path" == "$HOME/.local/bin/"* ]] && binary_replacement_requested "$tool" &&
-      [[ -f "$path" || -L "$path" ]] && ! target_is_owned "$path"; then
-      takeover=true
-      takeovers+=("$index")
+      [[ -f "$path" || -L "$path" ]]; then
+      if target_is_owned "$path"; then
+        verified_owned=true
+      else
+        takeover=true
+        takeovers+=("$index")
+      fi
     fi
     approvals[$index]="$takeover"
-    states[$index]="$(publication_state "$path" "$takeover")" || return 1
+    states[$index]="$(publication_state "$path" "$takeover" "$verified_owned")" || return 1
   done
   temporary="$(mktemp -d "$(dirname "$destination")/.dotfiles-app.XXXXXX")" || return 1
   stage_id="$(publication_directory_id "$temporary")" || return 1
@@ -529,7 +545,7 @@ forget_install() (
 
 managed_link() (
   local target="$1" link="$2" tool="$3" version="$4"
-  local temporary backup changed=false committed=false unchanged=false takeover=false authorized stage_id
+  local temporary backup changed=false committed=false unchanged=false verified_owned=false takeover=false authorized stage_id
   managed_operation_lock || return 1
   assert_canonical_parent "$link" || return 1
   if [[ -f "$link" && -x "$link" && ! -L "$link" && "$(realpath -m -- "$target")" == "$(realpath -m -- "$link")" ]]; then
@@ -539,6 +555,7 @@ managed_link() (
   if [[ -L "$link" && "$(readlink "$link")" == "$target" ]]; then
     if target_is_owned "$link"; then
       unchanged=true
+      verified_owned=true
     elif ! binary_replacement_requested "$tool"; then
       log_warn "Preserving matching external link at $link without adopting ownership"
       return 0
@@ -552,7 +569,7 @@ managed_link() (
     takeover=true
   fi
   mkdir -p "$(dirname "$link")" || return 1
-  authorized="$(publication_state "$link" "$takeover")" || return 1
+  authorized="$(publication_state "$link" "$takeover" "$verified_owned")" || return 1
   temporary="$(mktemp -d "$(dirname "$link")/.dotfiles-link.XXXXXX")" || return 1
   stage_id="$(publication_directory_id "$temporary")" || return 1
   trap 'cleanup_publication "$?" "$temporary" "$link" "$changed" "$committed" "$stage_id"' EXIT

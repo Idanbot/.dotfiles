@@ -46,15 +46,8 @@ class RegistryTests(unittest.TestCase):
             set(scripts),
             {
                 str(path.relative_to(ROOT))
-                for path in (ROOT / ".chezmoiscripts").glob("*.tmpl")
-                if "-install-" in path.name
-                or path.name
-                in {
-                    "run_once_before_00-detect-environment.sh.tmpl",
-                    "run_once_12-configure-system.sh.tmpl",
-                    "run_once_13-apply-catppuccin-theme.sh.tmpl",
-                    "run_once_after_enable-services.sh.tmpl",
-                }
+                for path in (ROOT / ".chezmoiscripts").iterdir()
+                if path.is_file()
             },
         )
         for entry in entries.values():

@@ -20,7 +20,7 @@ implementation and validation points.
 | 13 | Managed-install ownership ledger | Recovery | High | Mode-0600 ledger and safe uninstall command |
 | 14 | Targeted package reconciliation | Efficiency | Medium | Section hashes route only changed manifest slices |
 | 15 | Central version helpers | Maintainability | Medium | Shared extraction/comparison/asset expansion with tests |
-| 16 | Automated version audit | Maintenance | Medium | Push/PR and weekly version/checksum reports with explicit local acceptance |
+| 16 | Automated version audit | Maintenance | Medium | Daily CVE scan plus weekly/manual version, checksum, and CVE reports with explicit local acceptance |
 | 17 | Stable Node/npm installation | Runtime | High | User-local versioned runtime and stable shims; no shell-time NVM |
 | 18 | Current verified Neovim | Editor | High | Pinned upstream release, checksum, headless validation |
 | 19 | Official standalone Codex install | Agents | High | Verified OpenAI installer; npm substitution removed |
@@ -32,7 +32,8 @@ implementation and validation points.
 | 25 | Parallel security/static CI gates | CI/CD | High | Six parallel gates before release smoke and matrices |
 
 The implementation intentionally keeps authentication manual and limits
-production support to Ubuntu 24.04 native/WSL. Those constraints reduce
+production support to Ubuntu 24.04/26.04 native/WSL (plus a config-only Termux
+SSH entry point). Those constraints reduce
 unverifiable branches and prevent a public bootstrap from becoming a secret
 distribution system.
 

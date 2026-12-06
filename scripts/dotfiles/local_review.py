@@ -11,7 +11,23 @@ import subprocess
 import tempfile
 
 import catalog as software
+from dotfiles.metadata import load_repository
 from dotfiles.platforms import SUPPORTED_UBUNTU, ubuntu_label
+
+APT_PACKAGE_OVERRIDES = {
+    "cloud.gcloud": ("google-cloud-cli",),
+    "cloud.azure_cli": ("azure-cli",),
+    "cloud.docker": ("docker-ce", "docker-ce-cli", "docker.io"),
+    "core.git": ("git",),
+    "core.curl": ("curl",),
+    "terminal.zsh": ("zsh",),
+    "terminal.bash": ("bash",),
+    "network.ssh": ("openssh-client",),
+}
+DPKG_PACKAGES = {
+    "system.git_credential_manager": ("gcm", "git-credential-manager"),
+    "cloud.cloudflared": ("cloudflared",),
+}
 
 
 class ReviewError(ValueError):
@@ -134,7 +150,75 @@ def source_commit(root):
         return None
 
 
+def safe_resolve(path):
+    try:
+        return Path(path).resolve()
+    except OSError:
+        return None
+
+
+def is_under_home(path):
+    home = Path.home()
+    home_resolved = safe_resolve(home)
+    candidate = Path(path).absolute()
+    if candidate.is_relative_to(home):
+        return True
+    resolved = safe_resolve(candidate)
+    if resolved is not None and home_resolved is not None and resolved.is_relative_to(home_resolved):
+        return True
+    return False
+
+
+def apt_candidates(entry, meta):
+    candidates = set()
+    if isinstance(meta.get("package"), str) and meta["package"]:
+        candidates.add(meta["package"])
+    candidates.update(APT_PACKAGE_OVERRIDES.get(entry["id"], ()))
+    if meta.get("owner") == "apt" and "." in entry["id"]:
+        candidates.add(entry["id"].split(".", 1)[1])
+    return candidates
+
+
+def is_recorded_executable(entry, meta, executable, recorded_paths, recorded_apt, recorded_dpkg, recorded_aws):
+    if not executable:
+        return False
+    resolved = safe_resolve(executable)
+    if executable in recorded_paths or (resolved is not None and str(resolved) in recorded_paths):
+        return True
+    entry_id = entry["id"]
+    if entry_id == "cloud.aws_cli" and recorded_aws:
+        for target in recorded_aws:
+            target_path = Path(target)
+            target_resolved = safe_resolve(target_path)
+            if resolved is not None and (
+                resolved.is_relative_to(target_path)
+                or (target_resolved is not None and resolved.is_relative_to(target_resolved))
+            ):
+                return True
+        if "/usr/local/aws-cli" in recorded_aws and executable in {"/usr/local/bin/aws", "/usr/bin/aws"}:
+            return True
+    if recorded_dpkg:
+        commands = set(entry.get("commands", ()))
+        dpkg_candidates = set(DPKG_PACKAGES.get(entry_id, ()))
+        for tool, pkg, target in recorded_dpkg:
+            if tool in commands or pkg in dpkg_candidates or target in dpkg_candidates:
+                if not target.startswith("/"):
+                    if not is_under_home(executable):
+                        return True
+                else:
+                    target_resolved = safe_resolve(target)
+                    if executable == target or (
+                        resolved is not None and target_resolved is not None and resolved == target_resolved
+                    ):
+                        return True
+    if recorded_apt and not is_under_home(executable):
+        if apt_candidates(entry, meta) & recorded_apt:
+            return True
+    return False
+
+
 def receipt(root):
+    _, metadata = load_repository(root)
     cache = software.snapshot_path()
     data = read_json(cache) if cache.exists() else {"schema": 1, "entries": {}}
     if (
@@ -145,13 +229,28 @@ def receipt(root):
     ):
         raise ReviewError("invalid-catalog-snapshot")
     ledger = state_root() / "installed.tsv"
-    recorded = set()
+    recorded_paths = set()
+    recorded_apt = set()
+    recorded_dpkg = []
+    recorded_aws = set()
     if ledger.exists():
         for line in read_local(ledger).splitlines():
             fields = line.split("\t")
             if len(fields) != 6:
                 raise ReviewError("invalid-install-ledger")
-            recorded.add(fields[3])
+            tool, _version, owner, target = fields[:4]
+            recorded_paths.add(target)
+            if target.startswith("/"):
+                resolved_target = safe_resolve(target)
+                if resolved_target is not None:
+                    recorded_paths.add(str(resolved_target))
+            if owner == "apt":
+                recorded_apt.add(target)
+            elif owner == "dpkg" or owner.startswith("dpkg:"):
+                pkg = owner.removeprefix("dpkg:") if owner.startswith("dpkg:") else ""
+                recorded_dpkg.append((tool, pkg, target))
+            elif owner == "aws-installer":
+                recorded_aws.add(target)
     tools = []
     for entry in entries(root):
         _, executable = software.locate(entry)
@@ -173,9 +272,14 @@ def receipt(root):
             if executable
             else "missing"
         )
+        category, _, short_name = entry["id"].partition(".")
+        meta = metadata.get(category, {}).get(short_name, {})
+        managed = is_recorded_executable(
+            entry, meta, executable, recorded_paths, recorded_apt, recorded_dpkg, recorded_aws
+        )
         management = (
             "recorded-unverified"
-            if executable in recorded
+            if managed
             else "external-or-unrecorded"
             if executable
             else "unavailable"

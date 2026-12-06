@@ -900,6 +900,24 @@ LOG_FILE="${DOTFILES_LOG_FILE:-$LOG_DIR/bootstrap-$DOTFILES_RUN_ID.log}"
 EVENT_LOG="$LOG_DIR/bootstrap-$DOTFILES_RUN_ID.jsonl"
 export DOTFILES_EVENT_LOG="$EVENT_LOG"
 
+if [[ -n "${SOURCE_OVERRIDE:-${LOCAL_SOURCE:-}}" && -f "${SOURCE_OVERRIDE:-${LOCAL_SOURCE:-}}/scripts/lib/redact.sh" ]]; then
+  # shellcheck source=scripts/lib/redact.sh
+  source "${SOURCE_OVERRIDE:-${LOCAL_SOURCE:-}}/scripts/lib/redact.sh"
+else
+  # Standalone fallback mirroring scripts/lib/redact.sh before checkout exists.
+  redact_sensitive_output() {
+    local ansi_expr='s/^//'
+    if [[ "${1:-}" == --strip-ansi ]]; then
+      ansi_expr=$'s/\033\\[[0-9;]*[[:alpha:]]//g'
+    fi
+    sed -u -E \
+      -e "$ansi_expr" \
+      -e 's/((token|password|secret|api[_-]?key)[[:space:]]*[=:][[:space:]]*)[^[:space:]]+/\1[REDACTED]/Ig' \
+      -e 's/((authorization)[[:space:]]*[=:][[:space:]]*(bearer[[:space:]]+)?)[^[:space:]]+/\1[REDACTED]/Ig' \
+      -e 's/(bearer[[:space:]]+)[^[:space:]]+/\1[REDACTED]/Ig'
+  }
+fi
+
 setup_run_state() {
   umask 077
   mkdir -p "$CHECKPOINT_DIR" "$LOG_DIR"
@@ -929,12 +947,7 @@ setup_run_state() {
     [[ "$PROFILE_NAME" != full ]] || export DOTFILES_MANAGER_LOG="$LOG_FILE"
     exec > >(
       exec 8>&-
-      tee >(
-        sed -u -E \
-          -e $'s/\033\\[[0-9;]*[[:alpha:]]//g' \
-          -e 's/((token|password|secret|api[_-]?key)[=:][[:space:]]*)[^[:space:]]+/\1[REDACTED]/Ig' \
-          >>"$LOG_FILE"
-      )
+      tee >(redact_sensitive_output --strip-ansi >>"$LOG_FILE")
     ) 2>&1
   fi
 
@@ -961,7 +974,7 @@ json_escape() {
 write_event() {
   local level="$1"
   shift
-  printf '{"time":"%s","run_id":"%s","stage":"%s","level":"%s","message":"%s"}\n' \
+  printf '{"time":"%s","run_id":"%s","section":"%s","level":"%s","message":"%s"}\n' \
     "$(json_escape "$(date -u '+%Y-%m-%dT%H:%M:%SZ')")" \
     "$(json_escape "$DOTFILES_RUN_ID")" \
     "$(json_escape "$CURRENT_STAGE")" \

@@ -100,7 +100,7 @@ case "${1:-}" in
     if [[ -x "$fallback" ]]; then
       exec "$fallback" "$@"
     fi
-    printf 'dot privacy is unavailable; rerun the AI section or chezmoi apply\n' >&2
+    printf 'dot privacy is unavailable; rerun dot sync or scripts/install.sh --only ai\n' >&2
     exit 1
     ;;
   workspace)

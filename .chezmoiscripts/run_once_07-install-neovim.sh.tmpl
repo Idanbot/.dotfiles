@@ -30,7 +30,6 @@ if [[ -e "$NVIM_ROOT" ]]; then
 fi
 if [[ ! -d "$NVIM_ROOT" || ! -f "$NVIM_ROOT/bin/nvim" || ! -x "$NVIM_ROOT/bin/nvim" ||
   "$(realpath -m -- "$NVIM_ROOT/bin/nvim")" != "$NVIM_ROOT/bin/nvim" ]] ||
-  ! target_is_owned "$NVIM_ROOT" ||
   ! version_ge "$(bounded_probe "$NVIM_ROOT/bin/nvim" --version 2>/dev/null | head -1 || true)" "$NVIM_VERSION"; then
   tmpdir="$(mktemp -d)"
   trap 'rm -rf -- "$tmpdir"' EXIT

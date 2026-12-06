@@ -199,7 +199,37 @@ else
   fail "managed Node must be on PATH before npm executes its env-based node shebang"
 fi
 
-if bash -c 'source "$1/scripts/lib.sh"; declare -F npm_install_global managed_link >/dev/null' _ "$DOTFILES_DIR"; then
+if python3 - "$DOTFILES_DIR" <<'PYTEST'; then
+import json
+import sys
+from pathlib import Path
+
+root = Path(sys.argv[1]).resolve()
+sections = json.loads((root / "scripts/sections.json").read_text())
+registered = {entry["script"] for entry in sections.values()}
+on_disk = {str(path.relative_to(root)) for path in (root / ".chezmoiscripts").iterdir() if path.is_file()}
+unregistered = sorted(on_disk - registered)
+missing = sorted(registered - on_disk)
+if unregistered or missing:
+    if unregistered:
+        print("unregistered .chezmoiscripts entries:", unregistered)
+    if missing:
+        print("missing registered .chezmoiscripts entries:", missing)
+    raise SystemExit(1)
+PYTEST
+  pass "every .chezmoiscripts entry is registered in scripts/sections.json"
+else
+  fail "unregistered or missing .chezmoiscripts entries exist"
+fi
+
+if grep -Fq 'chezmoi apply' "$DOTFILES_DIR/scripts/doctor.sh" ||
+  grep -Fq 'chezmoi apply' "$DOTFILES_DIR/dot_local/bin/executable_dot"; then
+  fail "doctor.sh or dot still recommends raw chezmoi apply"
+else
+  pass "doctor.sh and dot recommend managed orchestrator commands"
+fi
+
+if bash -c 'source "$1/scripts/lib.sh"; declare -F redact_sensitive_output extract_version install_github_archive runtime_is_current omp_install_package install_kitty_launcher npm_install_global >/dev/null' _ "$DOTFILES_DIR"; then
   pass "shared library exposes npm installation and managed-link APIs"
 else
   fail "shared library is missing its npm/managed-link APIs"

@@ -6,6 +6,8 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=performance-format.sh
 source "$SCRIPT_DIR/performance-format.sh"
+# shellcheck source=lib/redact.sh
+source "$SCRIPT_DIR/lib/redact.sh"
 
 ARTIFACT_DIR=""
 STATE_DIR=""
@@ -102,7 +104,7 @@ if [[ -n "$latest_event" && -s "$latest_event" ]]; then
     ' "$latest_event" 2>/dev/null || printf '[]'
   )"
   failed_stage="$(
-    jq -r 'last | .stage // .section // "unknown"' <<<"$error_events"
+    jq -r 'last | .section // .stage // "unknown"' <<<"$error_events"
   )"
   failure_message="$(
     jq -r '
@@ -137,10 +139,7 @@ fi
     log="$ARTIFACT_DIR/bootstrap-pass-${CURRENT_PASS:-}.log"
     if [[ -f "$log" ]]; then
       printf '\nLast 40 log lines (redacted):\n'
-      tail -n 40 "$log" |
-        sed -E \
-          -e $'s/\033\\[[0-9;]*[[:alpha:]]//g' \
-          -e 's/((token|password|secret|api[_-]?key)[=:][[:space:]]*)[^[:space:]]+/\1[REDACTED]/Ig'
+      tail -n 40 "$log" | redact_sensitive_output --strip-ansi
     fi
   fi
 } >"$REPORT"

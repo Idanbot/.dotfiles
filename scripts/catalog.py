@@ -20,6 +20,8 @@ from dotfiles.metadata import load_repository
 ROOT = Path(__file__).resolve().parent.parent
 COMMANDS = {
     "bubblewrap": ["bwrap"],
+    "fd": ["fd", "fdfind"],
+    "bat": ["bat", "batcat"],
     "github_cli": ["gh"],
     "aws_cli": ["aws"],
     "azure_cli": ["az"],
