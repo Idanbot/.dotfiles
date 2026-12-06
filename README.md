@@ -1,90 +1,55 @@
 # Idan's Dotfiles
 
 [![CI](https://github.com/Idanbot/.dotfiles/actions/workflows/ci.yml/badge.svg)](https://github.com/Idanbot/.dotfiles/actions/workflows/ci.yml)
+[![CVE Audit](https://github.com/Idanbot/.dotfiles/actions/workflows/vulnerability-audit.yml/badge.svg)](https://github.com/Idanbot/.dotfiles/actions/workflows/vulnerability-audit.yml)
+[![Version Audit](https://github.com/Idanbot/.dotfiles/actions/workflows/version-audit.yml/badge.svg)](https://github.com/Idanbot/.dotfiles/actions/workflows/version-audit.yml)
 
-A personal development-environment bootstrap for Ubuntu 24.04 and 26.04 LTS, native or WSL2.
-Chezmoi deploys configuration; one installer handles tools, verification, logs,
-backups, and recovery.
+Repeatable, observable development-environment bootstrap for **Ubuntu 24.04 & 26.04 LTS** (`amd64`/`arm64`, native Linux or WSL2), plus a config-only SSH profile for **Android Termux**.
+[Chezmoi](https://www.chezmoi.io/) renders configuration; a single orchestrator (`scripts/install.sh`) manages tool installs, integrity verification, backups, logging, and post-install acceptance.
+
+## At a Glance
+
+- **Single observable path** — One installer drives interactive, unattended, native, WSL, and CI runs with structured logs, checkpoints, and `--resume` support.
+- **Preservation first** — Existing shell history, completion caches, local overlays, and unowned/modified binaries are kept intact. Managed files are backed up before replacement.
+- **Secret-free public repo** — No credentials, SSH keys, tokens, or encrypted secret blobs. Logins, keys, and Windows terminal/font setup stay manual.
+- **Verified supply chain** — Signed APT repositories with pinned key fingerprints, upstream/pinned SHA256 downloads with content-addressed caching, and an explicit ownership ledger.
+- **Tested for convergence** — Offline Docker suites, live release-asset smoke tests, two-pass Docker E2E on Ubuntu 24.04/26.04, and monthly ephemeral Ubuntu VM acceptance.
 
 ## Quick Start
 
-On Ubuntu, the same commands work on 24.04 (Noble) or 26.04 (Resolute).
-The installer reads `/etc/os-release` and does not upgrade the OS.
-On Android, use the [Termux SSH profile](#termux) instead.
-
-Interactive setup:
+Requires internet access and `sudo`. The installer detects Ubuntu 24.04 (Noble) or 26.04 (Resolute) from `/etc/os-release` and never upgrades the OS.
 
 ```bash
+# Interactive profile selector
 curl -fsSL https://raw.githubusercontent.com/Idanbot/.dotfiles/main/scripts/install.sh | bash
-```
 
-Full unattended setup:
-
-```bash
+# Full unattended setup
 curl -fsSL https://raw.githubusercontent.com/Idanbot/.dotfiles/main/scripts/install.sh | \
   bash -s -- --full --yes
 ```
 
-Test first without changing your machine: [two-pass full Docker install](#verification).
-
-Requires internet access and sudo. After installation, restart the shell and
-check the result:
+After installation, start Zsh and verify the machine:
 
 ```bash
 exec zsh
 dot doctor
 ```
 
-## Scope and Guarantees
-
-- A full run installs eligible tools and deploys the shell, terminal, editor,
-  cloud helpers, and agent configuration. Preserved installations can remain
-  older than the repository baselines.
-- SSH keys, secrets, cloud/agent logins, and Windows terminal/font setup remain
-  manual. This public repository contains no credentials or encrypted secrets.
-- Existing histories, completion caches, credentials, and local overlays are
-  preserved. Unowned or modified software is not silently adopted or replaced.
-- Managed configuration is backed up before replacement. npm/uv upgrades have
-  package-scoped recovery; this is not whole-machine rollback.
-- Two-pass Docker tests check managed-state convergence. Reruns can still apply
-  approved or policy-allowed updates; the environment is not frozen forever.
-
-The Ubuntu installer supports amd64 and arm64 and uses the host's APT suite.
-Docker cannot prove GUI, physical-device, or Windows interoperability behavior.
-A successful run means the selected health checks passed, not that every tool
-is current or every account is authenticated. Review the final warnings.
-
-## Termux
-
-For remote access from native Termux (including an Android emulator), deploy
-the shared SSH aliases without running the Ubuntu bootstrap:
-
-```bash
-pkg install git chezmoi openssh cloudflared
-git clone https://github.com/Idanbot/.dotfiles.git ~/.dotfiles
-cd ~/.dotfiles
-bash scripts/install.sh --profile termux
-```
-
-The profile writes only a missing `~/.ssh/config`. It uses Termux's
-`cloudflared` for the repo's Access hosts, keeps `~/.ssh/config.local` available
-for personal hosts or overrides, and never provisions keys or signs in. If
-you already have a config, use `bash scripts/install.sh --profile termux --print`
-to review and merge the aliases. Verify with `ssh -G rpi4` before connecting.
+Want to try it without touching your host? Run a [disposable two-pass Docker install](#verification). On Android, use the [Termux SSH profile](#termux).
 
 ## Install Profiles
 
 | Profile | Scope |
 | --- | --- |
-| `minimal` | Core packages |
+| `minimal` | Core packages only |
 | `base` | Shell and terminal utilities |
-| `developer` | Languages, history, tmux, Neovim, system and theme |
-| `agent` | Developer setup plus AI tools |
-| `cloud` | Developer setup plus container/cloud tools |
+| `developer` | Languages, history, tmux, Neovim, system, and theme |
+| `agent` | Developer setup plus AI coding CLIs |
+| `cloud` | Developer setup plus container and cloud CLIs |
 | `full` | All applicable sections for the detected Ubuntu release |
-| `termux` | [SSH aliases only](#termux), from a local checkout; no package install |
+| `termux` | [SSH aliases only](#termux) from a local checkout (no packages) |
 
-From a checkout:
+From a local checkout, preview or customize selection before installing (`--with` extends `base` and resolves dependencies automatically):
 
 ```bash
 ./scripts/install.sh --full --print-plan
@@ -93,114 +58,86 @@ From a checkout:
 ./scripts/install.sh --list-options
 ```
 
-`--print-plan` previews Ubuntu sections without installing. For Termux, use
-`--profile termux --print` to preview the SSH config instead.
-`--with` starts from `base`; dependencies are added automatically.
-[Selector details](docs/handbook.md#install-profiles).
+See [Install Profiles](docs/handbook.md#install-profiles) for exact `--sections` mode and selector rules.
 
-## Daily Workflow
+## Daily Reference
+
+Standard `cat` and `ls` are never shadowed by aliases.
+
+### Lifecycle & Diagnostics
+
+| Command | Purpose |
+| --- | --- |
+| `dot status` | Source checkout, chezmoi status, managed installs, and recent runs |
+| `dot diff` | Preview pending managed configuration changes |
+| `dot sync` | Fast-forward pull source and run the installer |
+| `dot doctor` | Run post-install acceptance checks |
+| `dot doctor --readiness` | Offline, identifier-free capability checklist (`--verify-access` adds bounded read-only provider probes) |
+| `dot preflight` | Preview active versions, paths, ownership, and upgrade targets |
+| `dot reconcile` | Re-apply only package sections whose manifest inputs changed |
+| `dot privacy` | Audit managed telemetry and nonessential traffic controls |
+| `dot check-local` | Offline syntax and permission check (diagnostic codes only; [local review](docs/local-review.md)) |
+
+### Tools, Workspaces & Cloud
 
 ```bash
-dot status                         # Source, last run, and managed installs
-dot diff                           # Preview managed config changes
-dot sync                           # Pull fast-forward and run the installer
-dot tools sql                      # Find tools by name, purpose, or tags
-dot tools --available --pick        # fzf catalog with details and examples
-dot workspace "$PWD"                # tmux agent workspace
-dot-agent-status --check            # Agent readiness, without starting agents
-agent-mcp status                    # Inspect manually configured MCP integrations
-cloud-context --recent              # Recent saved cloud contexts
-kfzf -t pods,deployments             # Cached Kubernetes describe picker
-dot privacy                        # Managed telemetry policy audit
+dot tools sql                           # Search tools by name, description, or tags
+dot tools --available --pick            # Interactive fzf catalog with examples
+dot tools refresh --isolated            # Sandboxed version probe snapshot (no fallback)
+dot workspace "$PWD"                    # Launch tmux agent workspace (add --preset review --plan to preview)
+dot agent-addons <addon> --agent <name> # Opt-in agent add-ons (shared skills use --agent all)
+dot-agent-status --check                # Agent readiness without starting harnesses
+agent-mcp status                        # Inspect manually configured MCP servers
+cloud-context --recent                  # Switch recent saved cloud/Kubernetes contexts
+kfzf -t pods,deployments                # Cached Kubernetes describe picker
 ```
 
-Standard `cat` and `ls` are not replaced by aliases.
-[Catalog](docs/handbook.md#discover-installed-software),
-[workspaces](docs/handbook.md#agent-workspace),
-[cloud contexts](docs/handbook.md#cloud-contexts),
-[SSH and Cloudflare](docs/handbook.md#ssh-and-cloudflare-access).
-A prompt context identifies selected configuration, not authenticated access.
+Coding CLIs install clean without auto-enabling plugins, skills, hooks, or MCP servers; existing add-ons are untouched. Prompt contexts reflect selected local config, not authenticated sessions. See [Catalog](docs/handbook.md#discover-installed-software), [Workspaces](docs/handbook.md#agent-workspace), [Cloud Contexts](docs/handbook.md#cloud-contexts), and [SSH & Cloudflare](docs/handbook.md#ssh-and-cloudflare-access).
 
-### Agent Defaults
-
-The `agent` and `full` profiles install coding CLIs without adding plugins,
-skills, hooks, or MCP servers. Existing add-ons are left alone.
-Use `dot agent-addons <addon> --agent <harness|all>` to opt in. Shared skills
-require `--agent all`; MCP registration requires an already-installed server.
-[Agent setup and boundaries](docs/handbook.md#agent-workspace).
-
-## Configuration Conflicts
-
-Interactive runs offer skip, replace, reviewed merge, diff, and quit.
-`--yes` approves managed configuration replacement after backup, not takeover of
-unowned software. Local customizations belong in overlays such as
-`~/.config/dotfiles/local.zsh`, `~/.config/git/config.local`, and
-`~/.ssh/config.local`.
-[Conflict choices and overlay behavior](docs/handbook.md#configuration-conflicts).
-
-## Installation Preflight
-
-Use `dot tools refresh --isolated` for sandboxed version probes (unavailable
-isolation never falls back to unrestricted execution). Workspace presets are
-available with `dot workspace . --preset review --plan`; omit `--plan` to launch.
-
-`dot doctor --readiness` gives an offline, identifier-free capability checklist.
-Add `--verify-access` for bounded native read-only probes; these are advisory,
-may contact providers/use configured credential plugins, and never automate login.
-
-`dot preflight` reports active versions, paths, ownership, and upgrade targets.
-Newer runtimes are preserved. Selected cloud tools follow reviewed update policies;
-checksums/signatures are verified and cached downloads are revalidated.
-Required vendor installer scripts are verified before configuration apply;
-existing preserved tools skip those downloads.
-For discovery outages, `--reviewed-baseline` uses exact repository pins and reports
-freshness unknown; it never bypasses integrity checks or supports unpinned tools.
-
-Explicit named replacement is supported only by implemented backends:
+### Recovery, Logs & State
 
 ```bash
-DOTFILES_REPLACE_BINARIES=gh ./scripts/install.sh --only core --yes
-```
-
-Unowned npm/uv packages, Rust, legacy Java activation, distro packages, and other
-unsupported takeovers require manual migration. Verified owned upgrades remain
-supported. [Policies](docs/handbook.md#installation-preflight),
-[integrity and update reports](docs/handbook.md#versions-and-supply-chain).
-
-## Recovery and Logs
-
-```bash
-dot backup
-dot backup verify latest
-dot restore BACKUP_ID
+dot backup                              # List configuration backup snapshots
+dot backup verify latest                # Verify latest snapshot checksums without mutating files
+dot restore BACKUP_ID                   # Restore a verified configuration backup
+dot logs                                # List recent runs (pass a run ID to tail)
+dot cache                               # Inspect or prune verified download cache
+dot uninstall TOOL                      # Remove a ledger-owned tool safely
 ./scripts/install.sh --resume=latest
-dot logs
 ```
 
-Private run records live under `~/.local/state/dotfiles/`: text logs, JSONL events,
-summaries, checkpoints, and backups. Full installs keep native npm/uv progress in
-the text log; warnings and error summaries remain visible. Use
-`DOTFILES_VERBOSE=1` for full manager output.
+Private run state lives under `~/.local/state/dotfiles/` (redacted text logs, JSONL event streams, checkpoints, backups, and ownership ledger). Set `DOTFILES_VERBOSE=1` for full npm/uv output. Review logs before sharing; recovery is scoped to managed configs and package transactions, not whole-machine rollback. See [Recovery](docs/handbook.md#recovery-and-resume) and [Logs](docs/handbook.md#logs-and-diagnostics).
 
-Successful runs end with text/event log paths. Timings separate prompt wait from
-remaining elapsed time; compact recaps retain complete advisories in the logs.
-Preserved older tools require reviewed migration, not blanket ownership adoption.
-Review logs before sharing: private permissions do not make their contents safe
-to publish. Prefer the [offline private review](docs/local-review.md) for diagnostics.
+### Local Overlays & Conflicts
 
-Backup creation, restore, pruning, and reconciliation coordinate with bootstrap's
-state lock. Snapshots become visible only after verification and atomic
-publication. Lock contention fails clearly; `DOTFILES_LOCK_TIMEOUT` allows waiting.
-[Recovery details](docs/handbook.md#recovery-and-resume),
-[logging](docs/handbook.md#logs-and-diagnostics).
+Machine-specific settings belong in ignored local overlays rather than editing deployed files:
+
+| Overlay | Purpose |
+| --- | --- |
+| `~/.config/dotfiles/local.zsh` | Local Zsh exports, aliases, and overrides |
+| `~/.config/dotfiles/local.bash` | Local Bash overrides |
+| `~/.config/dotfiles/local.tmux.conf` | Local tmux overrides |
+| `~/.config/git/config.local` | Machine-local Git identity or includes |
+| `~/.ssh/config.local` | Personal SSH hosts, keys, and overrides |
+
+Interactive runs prompt on conflicts (skip, replace, reviewed merge, diff, or quit); `--yes` backs up and replaces managed files without taking over unowned software. See [Conflicts](docs/handbook.md#configuration-conflicts) and [Preserved State](docs/handbook.md#preserved-local-state).
+
+## Termux
+
+Deploy shared SSH aliases on native Android Termux (or an emulator) without running the Ubuntu bootstrap:
+
+```bash
+pkg install git chezmoi openssh cloudflared
+git clone https://github.com/Idanbot/.dotfiles.git ~/.dotfiles
+cd ~/.dotfiles
+bash scripts/install.sh --profile termux
+```
+
+Writes `~/.ssh/config` only when missing, uses Termux's `cloudflared` for Access hosts, keeps `~/.ssh/config.local` for overrides, and never provisions keys or logins. Preview against an existing config with `bash scripts/install.sh --profile termux --print` and verify with `ssh -G rpi4`.
 
 ## Tools and Versions
 
-These are reviewed repository baselines, not observed machine versions.
-Profiles determine what is installed; `distro` uses signed repositories and
-`standalone` uses the vendor installation policy. See
-[the complete inventory](docs/tool-inventory.md) or `dot tools` for descriptions,
-commands, examples, tags, and observed paths/versions.
+Reviewed repository baselines (`distro` uses signed APT repositories; `standalone` uses checksum-pinned vendor installers). Observed machine versions can differ when newer or unowned software is preserved. See [Tool Inventory](docs/tool-inventory.md) or `dot tools` for command names, ownership, and examples.
 
 <!-- tool-versions:start -->
 | Category | Tools and Requested Versions |
@@ -219,53 +156,51 @@ commands, examples, tags, and observed paths/versions.
 | media | `yt_dlp` 2026.11.23, `rmpc` 0.11.0, `cava` distro |
 <!-- tool-versions:end -->
 
-## Upgrade and CVE Advisories
+## Supply Chain & Maintenance
 
-[Issue #34](https://github.com/Idanbot/.dotfiles/issues/34) stays open and is
-refreshed weekly with version, checksum, and pinned-version CVE recommendations.
-It distinguishes compatible-line upgrades from newer stable release lines.
-CVE checks also run on the other days; their reports are workflow artifacts,
-not daily edits to #34. Unknown coverage is not evidence of vulnerability-free tools.
+- **Ownership & explicit replacement**: Unowned binaries are preserved rather than silently adopted. Supported backends allow explicit opt-in replacement after backup:
+  ```bash
+  DOTFILES_REPLACE_BINARIES=gh ./scripts/install.sh --only core --yes
+  ```
+- **Offline pin fallback**: Pass `--reviewed-baseline` during upstream discovery outages to install exact repository pins while keeping all checksum and signature checks active.
+- **Automated audits**: [Issue #34](https://github.com/Idanbot/.dotfiles/issues/34) stays open as the weekly version, checksum, and OSV CVE dashboard (daily CVE runs publish workflow artifacts). Monthly automation opens one grouped upgrade PR with a heavy install canary and never auto-merges.
 
-Monthly automation proposes one grouped upgrade PR with verified integrity and
-an explicit install canary; it never merges automatically.
-[Update policies and coverage](docs/handbook.md#versions-and-supply-chain).
+See [Preflight Policies](docs/handbook.md#installation-preflight) and [Versions & Supply Chain](docs/handbook.md#versions-and-supply-chain).
 
 ## Verification
 
-From a checkout, with Docker and Compose v2 installed:
+Run tests in disposable Docker containers (never directly on the host):
 
 ```bash
-git clone https://github.com/Idanbot/.dotfiles.git
-cd .dotfiles
+# Fast offline suites (static policy, lint, behavior contracts, updaters)
+./scripts/ci/docker-suite.sh static
+./scripts/ci/docker-suite.sh behavior
+./scripts/ci/docker-suite.sh upgrades
+
+# Interactive two-pass full install (defaults to Ubuntu 24.04; check DOTFILES_E2E_STATUS)
 ./scripts/e2e-shell.sh --profile full --platform native --passes 2
+./scripts/e2e-shell.sh --profile full --ubuntu 26.04 --passes 2
 ./scripts/e2e-shell.sh --profile full --platform wsl --passes 2
+
+# Non-interactive two-pass Ubuntu 26.04 acceptance
+./scripts/ci/e2e.sh full-native-resolute
 ```
 
-The wrapper runs installation and acceptance, then opens an interactive shell.
-Check `DOTFILES_E2E_STATUS`; zero means validation passed. Exit to remove the
-container. Logs, convergence reports, and timings remain under `artifacts/`.
-The interactive wrapper uses Ubuntu 24.04. WSL here is simulated; real WSL
-uses the separate opt-in Windows workflow. For a non-interactive, two-pass
-Ubuntu 26.04 check, run `./scripts/ci/e2e.sh full-native-resolute`.
-
-Every push/PR runs security/static checks, parallel native behavior shards,
-focused WSL checks, and Ubuntu 26.04 native two-pass base and recovery tests.
-Ubuntu 24.04 remains covered by the full-native compatibility job and WSL tests.
-Extended WSL/resume tests and heavy profiles run weekly, on heavy manual dispatch,
-and for grouped upgrade canaries. [Verification reference](docs/handbook.md#verification).
-Outcome classification explains CI failures; it does not replace installation
-acceptance.
+Exit the interactive shell to remove the container; logs and convergence reports stay in `artifacts/`. Docker WSL is simulated (real WSL2 runs via the separate opt-in Windows workflow), and Docker does not validate GUI or physical-device integration. Every push/PR runs static/security checks, parallel native and WSL-simulated behavior shards, release-asset smoke tests, and two-pass base + recovery E2E; heavy profiles run weekly, on manual dispatch, and for grouped upgrade canaries. See [Verification Reference](docs/handbook.md#verification).
 
 ## Documentation
 
-- [Operations handbook](docs/handbook.md): configuration, agents, contexts, SSH,
-  Kitty, updates, recovery, and test commands.
-- [Architecture](docs/architecture.md), [reliability](docs/reliability.md),
-  [security model](docs/security-model.md), and [decisions](docs/adr/README.md).
-- [Keybindings](docs/keybindings.md), [tool inventory](docs/tool-inventory.md),
-  and [offline private review](docs/local-review.md).
+| Document | Covers |
+| --- | --- |
+| [Operations Handbook](docs/handbook.md) | Configuration, profiles, agents, contexts, SSH, Kitty, updates, recovery, and testing |
+| [Architecture](docs/architecture.md) | Ownership boundaries, bootstrap flow, state layout, and test tiers |
+| [Reliability](docs/reliability.md) | Invariants, failure injection, convergence, and rollback contracts |
+| [Security Model](docs/security-model.md) | Secret-free boundary, redaction, supply-chain controls, and incident response |
+| [Architecture Decisions](docs/adr/README.md) | Accepted ADRs (`0001`–`0009`) |
+| [Tool Inventory](docs/tool-inventory.md) | Generated table of sections, versions, sources, owners, and integrity policies |
+| [Keybindings](docs/keybindings.md) | Generated Zsh, tmux, Neovim, and Kitty shortcuts |
+| [Local Review](docs/local-review.md) | Offline diagnostics, software receipts, and typed setting capture |
 
 ## License
 
-See [LICENSE](LICENSE).
+GNU General Public License v3.0 — see [LICENSE](LICENSE).
