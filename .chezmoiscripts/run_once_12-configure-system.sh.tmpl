@@ -46,7 +46,7 @@ else
   GCM_BIN_DIR="$(dirname "$(command -v git-credential-manager || printf '%s/git-credential-manager' "$HOME/.local/bin")")"
   if ! DOTFILES_BIN_DIR="$GCM_BIN_DIR" runtime_is_current git-credential-manager "$GCM_VERSION" \
     "$(observe_version git-credential-manager --version || true)"; then
-    if ! sudo dpkg -i "$tmpdir/$asset"; then
+    if ! (umask 022 && sudo dpkg -i "$tmpdir/$asset"); then
       apt_env apt-get -f -y install || {
         rm -rf "$tmpdir"
         log_error "Git Credential Manager package installation failed"
@@ -74,8 +74,8 @@ else
 fi
 
 if is_native && is_installed kitty; then
-  sudo update-alternatives --install \
-    /usr/bin/x-terminal-emulator x-terminal-emulator "$(command -v kitty)" 50 || true
+  (umask 022 && sudo update-alternatives --install \
+    /usr/bin/x-terminal-emulator x-terminal-emulator "$(command -v kitty)" 50) || true
 fi
 
 print_summary "System Configuration"

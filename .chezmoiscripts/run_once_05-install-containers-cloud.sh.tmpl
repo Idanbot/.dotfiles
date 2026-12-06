@@ -27,9 +27,9 @@ esac
 
 # Converge legacy and current Microsoft repository definitions before the first
 # apt operation so duplicate-source warnings cannot leak into this section.
-if [[ ! -f /etc/apt/keyrings/microsoft.gpg ]]; then
+if [[ ! -r /etc/apt/keyrings/microsoft.gpg ]]; then
   log_info "Installing Microsoft's Azure CLI repository signing key"
-  sudo mkdir -p /etc/apt/keyrings
+  sudo install -d -m 0755 /etc/apt/keyrings
   install_apt_key \
     https://packages.microsoft.com/keys/microsoft.asc \
     /etc/apt/keyrings/microsoft.gpg \
@@ -66,9 +66,16 @@ if [[ ${#DOCKER_PACKAGES[@]} -gt 0 ]]; then
 else
   log_skip "Docker CLI and Compose plugin already installed"
 fi
-if is_installed docker && [[ ! -f /usr/share/zsh/vendor-completions/_docker ]]; then
-  sudo mkdir -p /usr/share/zsh/vendor-completions
-  docker completion zsh | sudo tee /usr/share/zsh/vendor-completions/_docker >/dev/null
+if is_installed docker && [[ ! -r /usr/share/zsh/vendor-completions/_docker ]]; then
+  tmpdir="$(mktemp -d)"
+  if ! docker completion zsh >"$tmpdir/_docker" ||
+    ! sudo install -d -m 0755 /usr/share/zsh/vendor-completions ||
+    ! sudo install -m 0644 "$tmpdir/_docker" /usr/share/zsh/vendor-completions/_docker; then
+    rm -rf -- "$tmpdir"
+    log_error "Failed to install Docker zsh completion"
+    exit 1
+  fi
+  rm -rf -- "$tmpdir"
   log_success "Generated Docker zsh completion from the installed CLI"
 fi
 if is_native && is_installed docker; then
@@ -153,9 +160,9 @@ else
   fi
   unzip -q "$tmpdir/$asset" -d "$tmpdir"
   if is_installed aws; then
-    sudo "$tmpdir/aws/install" --update
+    (umask 022 && sudo "$tmpdir/aws/install" --update)
   else
-    sudo "$tmpdir/aws/install"
+    (umask 022 && sudo "$tmpdir/aws/install")
   fi
   rm -rf "$tmpdir"
   record_install aws "$AWS_VERSION" aws-installer /usr/local/aws-cli
@@ -163,17 +170,17 @@ else
   log_success "AWS CLI $AWS_VERSION installed"
 fi
 
-if [[ ! -f /etc/apt/sources.list.d/google-cloud-sdk.list ||
-  ! -f /usr/share/keyrings/cloud.google.gpg ]]; then
+if [[ ! -r /etc/apt/sources.list.d/google-cloud-sdk.list ||
+  ! -r /usr/share/keyrings/cloud.google.gpg ]]; then
   log_info "Configuring Google Cloud's signed apt repository"
-  sudo mkdir -p /usr/share/keyrings
+  sudo install -d -m 0755 /usr/share/keyrings
   install_apt_key \
     https://packages.cloud.google.com/apt/doc/apt-key.gpg \
     /usr/share/keyrings/cloud.google.gpg \
     35BAA0B33E9EB396F59CA838C0BA5CE6DC6315A3
-  printf '%s\n' \
-    'deb [signed-by=/usr/share/keyrings/cloud.google.gpg] https://packages.cloud.google.com/apt cloud-sdk main' |
-    sudo tee /etc/apt/sources.list.d/google-cloud-sdk.list >/dev/null
+  reconcile_apt_source \
+    /etc/apt/sources.list.d/google-cloud-sdk.list \
+    'deb [signed-by=/usr/share/keyrings/cloud.google.gpg] https://packages.cloud.google.com/apt cloud-sdk main'
 fi
 
 apt_update
@@ -198,7 +205,7 @@ else
   CLOUDFLARED_BIN_DIR="$(dirname "$(command -v cloudflared || printf '%s/cloudflared' "$HOME/.local/bin")")"
   if ! DOTFILES_BIN_DIR="$CLOUDFLARED_BIN_DIR" runtime_is_current cloudflared "$CLOUDFLARED_VERSION" \
     "$(observe_version cloudflared --version || true)"; then
-    if ! sudo dpkg -i "$tmpdir/$asset"; then
+    if ! (umask 022 && sudo dpkg -i "$tmpdir/$asset"); then
       apt_env apt-get -f -y install || {
         rm -rf "$tmpdir"
         log_error "cloudflared package installation failed"

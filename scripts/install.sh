@@ -1197,18 +1197,18 @@ stage_prerequisites() {
       refresh_hashicorp_apt_keys
     )
   fi
-  if ! "${SUDO[@]}" env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a \
-    apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any -qq update; then
+  if ! (umask 022 && "${SUDO[@]}" env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a \
+    apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any -qq update); then
     log_error "APT refresh failed; repair the reported repository/key or run from the current source checkout. Stale indexes will not be used."
     return 1
   fi
-  "${SUDO[@]}" env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a \
+  (umask 022 && "${SUDO[@]}" env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a \
     apt-get -o Acquire::Retries=3 -o Dpkg::Options::=--force-confold \
-    -y --no-install-recommends install git curl ca-certificates python3 python3-yaml
+    -y --no-install-recommends install git curl ca-certificates python3 python3-yaml)
 
   if ! command -v chezmoi >/dev/null 2>&1; then
-    if "${SUDO[@]}" env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a \
-      apt-get -y --no-install-recommends install chezmoi; then
+    if (umask 022 && "${SUDO[@]}" env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a \
+      apt-get -y --no-install-recommends install chezmoi); then
       log_success "chezmoi installed from Ubuntu's signed repository"
     else
       log_warn "Ubuntu did not provide chezmoi; using verified upstream release"

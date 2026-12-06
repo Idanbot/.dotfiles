@@ -173,4 +173,42 @@ LIB
   [[ -z "$(find "$key_tmp" -mindepth 1 -print)" ]]
 )
 [[ -f "$temporary/caller-trap-ran" ]]
+
+# Under caller umask 077, reconcile_apt_source and apt_env must still publish readable APT artifacts/packages.
+(
+  umask 077
+  apt_tmp="$temporary/umask-tmp"
+  apt_root="$temporary/umask-apt/nested"
+  mkdir -p "$apt_tmp"
+  export TMPDIR="$apt_tmp"
+  unset -f apt_env sudo
+  # shellcheck source=scripts/lib/packages.sh
+  source "$DOTFILES_DIR/scripts/lib/packages.sh"
+  sudo() { "$@"; }
+
+  dest="$apt_root/sources.list.d/hashicorp.sources"
+  content=$'Types: deb\nURIs: https://apt.releases.hashicorp.com\nSuites: noble\nComponents: main\nSigned-By: /etc/apt/keyrings/hashicorp.gpg'
+  reconcile_apt_source "$dest" "$content"
+  [[ "$(stat -c '%a' "$(dirname "$dest")")" == 755 ]]
+  [[ "$(stat -c '%a' "$dest")" == 644 ]]
+  [[ -z "$(find "$apt_tmp" -mindepth 1 -print)" ]]
+
+  chmod 600 "$dest"
+  reconcile_apt_source "$dest" "$content"
+  [[ "$(stat -c '%a' "$dest")" == 644 ]]
+  [[ "$(/usr/bin/python3 "$DOTFILES_DIR/scripts/hashicorp-keyrings.py" "$apt_root")" == /etc/apt/keyrings/hashicorp.gpg ]]
+
+  [[ "$(apt_env sh -c 'umask')" == 0022 ]]
+  [[ "$(umask)" == 0077 ]]
+
+  sudo() {
+    [[ "${1:-}" != install || "$*" != *0644* ]] || return 1
+    "$@"
+  }
+  if reconcile_apt_source "$dest" "$content"; then
+    printf 'reconcile_apt_source ignored sudo install failure\n' >&2
+    exit 1
+  fi
+  [[ -z "$(find "$apt_tmp" -mindepth 1 -print)" ]]
+)
 printf 'Scoped APT key repair tests passed\n'

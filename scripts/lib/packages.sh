@@ -102,13 +102,14 @@ require_sudo() {
   fi
 }
 
-apt_env() {
+apt_env() (
+  umask 022
   sudo env \
     DEBIAN_FRONTEND=noninteractive \
     NEEDRESTART_MODE=a \
     UCF_FORCE_CONFFOLD=1 \
     "$@"
-}
+)
 
 apt_update() {
   local stamp=""
@@ -151,7 +152,7 @@ refresh_hashicorp_apt_keys() {
       continue
     fi
     log_info "Refreshing HashiCorp's scoped APT signing key: $keyring"
-    sudo mkdir -p "$(dirname "$keyring")" || return 1
+    sudo install -d -m 0755 "$(dirname "$keyring")" || return 1
     install_apt_key https://apt.releases.hashicorp.com/gpg "$keyring" "$expected" || return 1
   done <<<"$keyrings"
 }
@@ -188,10 +189,16 @@ apt_install() {
 }
 
 reconcile_apt_source() {
-  local destination="$1" content="$2" obsolete stamp=""
+  local destination="$1" content="$2" obsolete stamp="" tmp
   shift 2
-  sudo mkdir -p "$(dirname "$destination")"
-  printf '%s\n' "$content" | sudo tee "$destination" >/dev/null
+  sudo install -d -m 0755 "$(dirname "$destination")" || return 1
+  tmp="$(mktemp)" || return 1
+  if ! printf '%s\n' "$content" >"$tmp" ||
+    ! sudo install -m 0644 "$tmp" "$destination"; then
+    rm -f -- "$tmp"
+    return 1
+  fi
+  rm -f -- "$tmp"
   for obsolete in "$@"; do
     [[ "$obsolete" == "$destination" ]] || sudo rm -f "$obsolete"
   done

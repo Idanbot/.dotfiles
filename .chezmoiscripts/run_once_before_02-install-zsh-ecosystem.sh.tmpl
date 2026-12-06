@@ -12,17 +12,12 @@ require_sudo
 # Install zsh
 apt_install zsh
 
-# Migrate legacy Oh-My-Zsh cleanup (formerly orphaned 02a/02b scripts) into the
-# registered zsh section using private state paths and shared platform detection.
-legacy_root="$(managed_state_root)/legacy"
-if [[ -d "$HOME/.oh-my-zsh/plugins/pass-cli" ]]; then
-  ensure_private_directory "$legacy_root"
-  legacy_pass_cli="$legacy_root/omz-pass-cli-$(date +%Y%m%d%H%M%S)"
-  mv "$HOME/.oh-my-zsh/plugins/pass-cli" "$legacy_pass_cli"
-  log_info "Preserved stale pass-cli files at $legacy_pass_cli"
-fi
-
+# Migrate legacy Oh-My-Zsh git-state cleanup (formerly orphaned 02b script) into
+# the registered zsh section using private state paths and shared platform
+# detection. Upstream Oh-My-Zsh plugins (such as pass-cli managed by
+# .chezmoiexternal.yaml) must never be deleted.
 if is_wsl && [[ -d "$HOME/.oh-my-zsh" ]]; then
+  legacy_root="$(managed_state_root)/legacy"
   omz_root="$HOME/.oh-my-zsh"
   omz_state_backup="$legacy_root/omz-state-$(date +%Y%m%d%H%M%S)"
   if [[ -d "$omz_root/.git" ]]; then

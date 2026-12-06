@@ -206,9 +206,25 @@ def locate(entry):
             if external.is_file() and os.access(external, os.X_OK):
                 path = str(external)
         if path:
-            # sg is also a Unix group-switching utility; do not misidentify it.
-            if command == "sg" and Path(path).resolve() == Path("/usr/bin/sg"):
-                continue
+            # sg is also a Unix group-switching utility (often symlinked to newgrp).
+            if command == "sg":
+                candidate = Path(path)
+                try:
+                    resolved = candidate.resolve()
+                except OSError:
+                    resolved = candidate
+                system_sg = {
+                    Path("/usr/bin/sg"),
+                    Path("/bin/sg"),
+                    Path("/usr/bin/newgrp"),
+                    Path("/bin/newgrp"),
+                }
+                if (
+                    candidate in system_sg
+                    or resolved in system_sg
+                    or resolved.name == "newgrp"
+                ):
+                    continue
             return command, path
     return None, None
 

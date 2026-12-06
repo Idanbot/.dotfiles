@@ -50,6 +50,28 @@ assert_owned_target "$NODE_ROOT"
 bash -c 'set -euo pipefail; source "$DOTFILES_SOURCE_DIR/scripts/lib.sh"; source "$1"' _ "$temporary/npm.sh"
 [[ "$("$NODE_ROOT/bin/npm" --version)" == "$EXPECTED_NPM" ]]
 assert_owned_target "$NODE_ROOT"
+# Schema-1 run plan must keep an empty preflight npm snapshot (even after Node adds bundled npm to PATH)
+# while still blocking mutation when preflight recorded an external npm binary.
+(
+  export NODE_ROOT="$HOME/node-plan" NODE_VERSION=26.0.0
+  export DOTFILES_STATE_DIR="$HOME/node-plan-state"
+  mkdir -p "$NODE_ROOT/bin"
+  ln -s "$HOME/node/bin/node" "$NODE_ROOT/bin/node"
+  cp "$HOME/node/bin/npm" "$NODE_ROOT/bin/npm"
+  printf '11.0.0\n' >"$NODE_ROOT/npm-version"
+  export PATH="$NODE_ROOT/bin:$PATH"
+  record_install node "$NODE_VERSION" node-dist "$NODE_ROOT"
+  cat >"$temporary/npm-plan.json" <<JSON
+{"schema":1,"tools":{"languages.npm":{"decision":{"schema":1,"operation":"install","target":"$EXPECTED_NPM","reason":"missing on preflight PATH","evidence":{"path":null}}}}}
+JSON
+  DOTFILES_VERSION_PLAN="$temporary/npm-plan.json" NPM_PREFLIGHT_PATH="/external/npm" \
+    bash -c 'set -euo pipefail; source "$DOTFILES_SOURCE_DIR/scripts/lib.sh"; source "$1"; [[ "$_PRESERVED" -eq 1 ]]' _ "$temporary/npm.sh"
+  [[ "$("$NODE_ROOT/bin/npm" --version)" == 11.0.0 ]]
+  DOTFILES_VERSION_PLAN="$temporary/npm-plan.json" NPM_PREFLIGHT_PATH="" \
+    bash -c 'set -euo pipefail; source "$DOTFILES_SOURCE_DIR/scripts/lib.sh"; source "$1"' _ "$temporary/npm.sh"
+  [[ "$("$NODE_ROOT/bin/npm" --version)" == "$EXPECTED_NPM" ]]
+  assert_owned_target "$NODE_ROOT"
+)
 # Execute the real application installers with offline archives and failed probes.
 mkdir -p "$temporary/app/bin"
 printf '#!/bin/sh\nexit 37\n' >"$temporary/app/bin/nvim"

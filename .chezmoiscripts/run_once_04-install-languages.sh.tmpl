@@ -162,7 +162,7 @@ fi
 NPM_VERSION="$(package_version languages npm 12.0.1)"
 NPM_CURRENT="$(observe_version npm --version || true)"
 [[ -n "$NPM_CURRENT" ]] || NPM_CURRENT="$(bounded_probe "$NODE_ROOT/bin/npm" --version 2>/dev/null || true)"
-if decision_blocks_mutation npm languages.npm "$NPM_VERSION" "${NPM_PREFLIGHT_PATH:-$(command -v npm 2>/dev/null || true)}"; then
+if decision_blocks_mutation npm languages.npm "$NPM_VERSION" "${NPM_PREFLIGHT_PATH-$(command -v npm 2>/dev/null || true)}"; then
   :
 elif ! version_ge "$NPM_CURRENT" "$NPM_VERSION"; then
   if ! target_is_owned "$NODE_ROOT"; then

@@ -367,5 +367,15 @@ else
   pass "chezmoi remains the sole owner of the pinned TPM installation"
 fi
 
+ZSH_INSTALLER="$DOTFILES_DIR/.chezmoiscripts/run_once_before_02-install-zsh-ecosystem.sh.tmpl"
+if ! grep -Fq 'omz-pass-cli' "$ZSH_INSTALLER" &&
+  ! grep -Fq 'plugins/pass-cli' "$ZSH_INSTALLER" &&
+  grep -Fq 'is_wsl' "$ZSH_INSTALLER" &&
+  grep -Fq 'omz-state-' "$ZSH_INSTALLER"; then
+  pass "zsh section preserves upstream OMZ plugins while keeping WSL git-state cleanup"
+else
+  fail "zsh section must not remove upstream OMZ plugins or drop WSL git-state cleanup"
+fi
+
 [[ "$FAILED" -eq 0 ]] || exit 1
 printf 'Repository layout test passed\n'

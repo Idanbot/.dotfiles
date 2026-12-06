@@ -394,6 +394,36 @@ print('isolated 1.2.3')
         self.assertIn("dot-privacy", privacy_examples)
         self.assertTrue(all("dot-privacy audit" not in cmd for cmd in privacy_examples))
 
+    def test_ast_grep_ignores_system_sg_and_newgrp_symlinks(self):
+        entry = next(item for item in catalog.catalog() if item["id"] == "core.ast_grep")
+        self.assertEqual(entry["commands"], ["ast-grep", "sg"])
+
+        if Path("/usr/bin/sg").exists() and not catalog.shutil.which("ast-grep", path="/usr/bin:/bin"):
+            with patch.dict(os.environ, {"PATH": "/usr/bin:/bin"}):
+                self.assertEqual(catalog.locate(entry), (None, None))
+
+        bindir = Path(self.temp.name) / "ast-grep-bin"
+        bindir.mkdir(parents=True)
+        newgrp = bindir / "newgrp"
+        newgrp.write_text("#!/bin/sh\nexit 0\n")
+        newgrp.chmod(0o755)
+        sg_link = bindir / "sg"
+        sg_link.symlink_to(newgrp)
+        with patch.dict(os.environ, {"PATH": str(bindir)}):
+            self.assertEqual(catalog.locate(entry), (None, None))
+
+        sg_link.unlink()
+        sg_link.write_text("#!/bin/sh\necho ast-grep 0.51.3\n")
+        sg_link.chmod(0o755)
+        with patch.dict(os.environ, {"PATH": f"{bindir}:/usr/bin:/bin"}):
+            self.assertEqual(catalog.locate(entry), ("sg", str(sg_link)))
+
+        ast_grep_bin = bindir / "ast-grep"
+        ast_grep_bin.write_text("#!/bin/sh\necho ast-grep 0.51.3\n")
+        ast_grep_bin.chmod(0o755)
+        with patch.dict(os.environ, {"PATH": f"{bindir}:/usr/bin:/bin"}):
+            self.assertEqual(catalog.locate(entry), ("ast-grep", str(ast_grep_bin)))
+
 
 unittest.main(argv=[sys.argv[0]], verbosity=2)
 PYTEST
