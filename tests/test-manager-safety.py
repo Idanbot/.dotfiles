@@ -500,6 +500,34 @@ class ManagerSafetyTests(unittest.TestCase):
         )
         self.assertEqual(len(self.manager_calls()), 1)
 
+    def test_uv_install_clears_stale_pycache_before_probe(self):
+        self.seed("uv")
+        pycache = self.target / "lib/python3.12/site-packages/__pycache__"
+        stale = pycache / "mod.cpython-312.pyc"
+        pycache.mkdir(parents=True, exist_ok=True)
+        stale.write_bytes(b"stale")
+        self.shell(
+            'record_install review-cli 1.0.0 uv:review-package "$TARGET"',
+            TARGET=str(self.target),
+        )
+        self.shell("install_uv_tool review-cli review-package 2.0.0")
+        self.assertFalse(pycache.exists())
+        self.assertFalse(stale.exists())
+
+        pycache.mkdir(parents=True, exist_ok=True)
+        stale.write_bytes(b"stale")
+        self.shell(
+            'record_install review-cli 2.0.0 uv:review-package "$TARGET"',
+            TARGET=str(self.target),
+        )
+        failed = self.shell(
+            "install_uv_tool review-cli review-package 3.0.0",
+            check=False,
+            FAIL="probe",
+        )
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertTrue(stale.exists())
+
     def test_uv_install_failures_restore_all_previous_paths_and_receipts(self):
         self.seed("uv")
         before = self.receipt_state()

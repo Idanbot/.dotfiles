@@ -26,6 +26,9 @@ _uv_install_candidate() {
   [[ -z "$python" ]] || arguments+=(-p "$python")
   UV_TOOL_DIR="$MANAGER_ROOT" UV_TOOL_BIN_DIR="$MANAGER_BINS" \
     run_manager uv "${arguments[@]}" "$package==$version" || return 1
+  if [[ -d "$MANAGER_TARGET" ]]; then
+    find "$MANAGER_TARGET" -type d -name __pycache__ -prune -exec rm -rf -- {} +
+  fi
   version_ge "$(timeout 15 "$MANAGER_BINS/$binary" --version 2>/dev/null || true)" "$version" || {
     log_error "$binary failed its installed version check"
     return 1
