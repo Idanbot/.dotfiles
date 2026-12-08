@@ -211,4 +211,31 @@ LIB
   fi
   [[ -z "$(find "$apt_tmp" -mindepth 1 -print)" ]]
 )
+
+# check_apt_codename must not false-pass when *.list is absent or any source file is unreadable.
+(
+  codename_dir="$temporary/codename-sources"
+  mkdir -p "$codename_dir"
+  awk '/^check_apt_codename\(\)/,/^}/' "$DOTFILES_DIR/tests/e2e/test-install.sh" >"$temporary/codename.sh"
+  # shellcheck source=/dev/null
+  source "$temporary/codename.sh"
+
+  printf 'Types: deb\nSuites: resolute\nComponents: main\n' >"$codename_dir/ubuntu.sources"
+  check_apt_codename resolute noble "$codename_dir"
+
+  printf 'Types: deb\nSuites: noble\nComponents: main\n' >"$codename_dir/azure-cli.sources"
+  if check_apt_codename resolute noble "$codename_dir"; then
+    printf 'check_apt_codename missed wrong codename when *.list is absent\n' >&2
+    exit 1
+  fi
+
+  printf 'Types: deb\nSuites: resolute\nComponents: main\n' >"$codename_dir/azure-cli.sources"
+  chmod 000 "$codename_dir/azure-cli.sources"
+  if check_apt_codename resolute noble "$codename_dir"; then
+    chmod 644 "$codename_dir/azure-cli.sources"
+    printf 'check_apt_codename accepted unreadable APT source file\n' >&2
+    exit 1
+  fi
+  chmod 644 "$codename_dir/azure-cli.sources"
+)
 printf 'Scoped APT key repair tests passed\n'

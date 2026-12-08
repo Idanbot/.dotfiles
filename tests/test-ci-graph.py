@@ -361,6 +361,50 @@ exit "$FIXTURE_EXIT"
                 with self.assertRaises((AssertionError, KeyError)):
                     contracts.check(root)
 
+    def test_e2e_platform_and_native_vm_contract_mutations_are_rejected(self):
+        mutations = [
+            (
+                ".github/e2e/compose.yaml",
+                "missing-full-native-platform",
+                lambda doc: doc["services"]["full-native"]["environment"].pop(
+                    "E2E_EXPECT_PLATFORM"
+                ),
+            ),
+            (
+                ".github/workflows/native-vm-e2e.yml",
+                "missing-bash-defaults",
+                lambda doc: doc.pop("defaults"),
+            ),
+            (
+                ".github/workflows/native-vm-e2e.yml",
+                "missing-resolute-exit-trap",
+                lambda doc: next(
+                    step
+                    for step in doc["jobs"]["native-resolute"]["steps"]
+                    if step.get("id") == "validate"
+                ).update(
+                    run=next(
+                        step["run"]
+                        for step in doc["jobs"]["native-resolute"]["steps"]
+                        if step.get("id") == "validate"
+                    ).replace("trap collect_state EXIT", "# removed trap")
+                ),
+            ),
+        ]
+        for rel_path, label, mutate in mutations:
+            with (
+                self.subTest(mutation=label),
+                tempfile.TemporaryDirectory() as directory,
+            ):
+                root = Path(directory)
+                copy_contract_fixture(root)
+                target = root / rel_path
+                doc = contracts.load(target)
+                mutate(doc)
+                target.write_text(contracts.yaml.safe_dump(doc))
+                with self.assertRaises((AssertionError, KeyError)):
+                    contracts.check(root)
+
     def test_platform_coverage_mutations_are_rejected(self):
         def step(workflow, identity):
             return next(

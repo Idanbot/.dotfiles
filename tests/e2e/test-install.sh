@@ -104,14 +104,25 @@ check_ubuntu_os_release() {
 
 check_apt_codename() {
   local expected_codename="$1" wrong_codename="$2"
-  if [[ -f /etc/apt/sources.list.d/ubuntu.sources ]]; then
-    grep -Eq "^Suites:.*\\b${expected_codename}\\b" /etc/apt/sources.list.d/ubuntu.sources || return 1
+  local sources_dir="${3:-/etc/apt/sources.list.d}"
+  if [[ -f "$sources_dir/ubuntu.sources" ]]; then
+    [[ -r "$sources_dir/ubuntu.sources" ]] || return 1
+    grep -Eq "^Suites:.*\\b${expected_codename}\\b" "$sources_dir/ubuntu.sources" || return 1
   fi
-  ! awk -v wrong="$wrong_codename" '
-    /^[[:space:]]*#/ { next }
-    $0 ~ ("(^|[^[:alnum:]_-])" wrong "($|[^[:alnum:]_-])") { found = 1 }
-    END { exit !found }
-  ' /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources 2>/dev/null
+  (
+    shopt -s nullglob
+    local -a files=("$sources_dir"/*.list "$sources_dir"/*.sources)
+    local file
+    ((${#files[@]} > 0)) || exit 0
+    for file in "${files[@]}"; do
+      [[ -r "$file" ]] || exit 1
+    done
+    awk -v wrong="$wrong_codename" '
+      /^[[:space:]]*#/ { next }
+      $0 ~ ("(^|[^[:alnum:]_-])" wrong "($|[^[:alnum:]_-])") { found = 1 }
+      END { exit(found ? 10 : 0) }
+    ' "${files[@]}"
+  )
 }
 
 check_cloud_apt_sources() {

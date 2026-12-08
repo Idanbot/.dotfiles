@@ -841,12 +841,16 @@ def select_azure_subscription(paths: Paths) -> int:
     subscription_name = clean(sub_name_raw)
     if not subscription_id:
         return 1
-    set_res = subprocess.run(
-        ["az", "account", "set", "--subscription", subscription_id],
-        stdout=subprocess.DEVNULL,
-        timeout=timeout_s,
-        check=False,
-    )
+    try:
+        set_res = subprocess.run(
+            ["az", "account", "set", "--subscription", subscription_id],
+            stdout=subprocess.DEVNULL,
+            timeout=timeout_s,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        warn(f"Timed out selecting Azure subscription after {timeout_s}s")
+        return 1
     if set_res.returncode != 0:
         return set_res.returncode
     remember_selection(paths, "azure", subscription_id)
@@ -1272,10 +1276,25 @@ def write_test_fixtures(paths: Paths) -> None:
     atomic_write_private(paths.test_root / "azure/azureProfile.json", TEST_AZURE_PROFILE)
 
 
+def _load_test_snapshot(snapshot_path: Path) -> dict[str, dict[str, object]] | None:
+    try:
+        loaded = json.loads(snapshot_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(loaded, dict) or not isinstance(loaded.get("vars"), dict):
+        return None
+    return loaded
+
+
 def snapshot_test_environment(paths: Paths) -> dict[str, dict[str, object]]:
     snapshot_path = paths.session_dir / "original-env.json"
     if snapshot_path.is_file():
-        return json.loads(snapshot_path.read_text(encoding="utf-8"))
+        loaded = _load_test_snapshot(snapshot_path)
+        if loaded is None:
+            raise CliError(
+                f"Corrupt cloud-context test snapshot: {snapshot_path}; run cloud-context --test-clear to reset"
+            )
+        return loaded
     ensure_dir_private(paths.session_dir)
     payload = {
         "schema": 1,
@@ -1374,7 +1393,16 @@ def clear_test_contexts(paths: Paths, raw_provider: str | None = "all") -> int:
         if not snapshot_path.is_file():
             info("No fake cloud contexts are active")
             return 0
-        snapshot = json.loads(snapshot_path.read_text(encoding="utf-8"))
+        snapshot = _load_test_snapshot(snapshot_path)
+        if snapshot is None:
+            if provider != "all":
+                raise CliError(
+                    "Corrupt cloud-context test snapshot; run cloud-context --test-clear to reset"
+                )
+            warn(
+                "Test environment snapshot is corrupt; clearing test overrides without restoring prior shell variables"
+            )
+            snapshot = {"schema": 1, "vars": {}}
         enabled_path = paths.session_dir / "enabled.json"
         current_enabled: list[str] = []
         if enabled_path.is_file():

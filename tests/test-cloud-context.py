@@ -383,6 +383,62 @@ esac
             list((self.home / ".local/state/dotfiles").glob("context-recovery.*"))
         )
 
+    def test_select_azure_subscription_handles_timeout(self) -> None:
+        write_exec(
+            self.bin_dir / "fzf",
+            'head -n1',
+        )
+        write_exec(
+            self.bin_dir / "az",
+            """
+case "$*" in
+  "account list -o json")
+    printf '[{"id":"00000000-0000-0000-0000-000000000001","name":"Eng"}]\\n'
+    ;;
+  "account show --query id -o tsv"|"account show --query name -o tsv")
+    echo ""
+    ;;
+  "account set --subscription 00000000-0000-0000-0000-000000000001")
+    sleep 3
+    ;;
+  *) exit 1 ;;
+esac
+""",
+        )
+        rc, out, err = self.run_cli(
+            ["--select", "azure"],
+            {"CLOUD_CONTEXT_DISCOVERY_TIMEOUT": "1"},
+        )
+        self.assertEqual(rc, 1)
+        self.assertNotIn("Traceback", out + err)
+        self.assertIn("Timed out selecting Azure subscription", err)
+
+    def test_corrupt_test_snapshot_recovers_on_test_clear(self) -> None:
+        out_env = Path(self.temp.name) / "test-clear.env"
+        session_dir = self.home / ".local/state/dotfiles/cloud-context-test/sessions/corrupt-case"
+        session_dir.mkdir(parents=True)
+        (session_dir / "original-env.json").write_text("{corrupt", encoding="utf-8")
+
+        base_session_env = {
+            "CLOUD_CONTEXT_SESSION_ID": "corrupt-case",
+            "CLOUD_CONTEXT_ENV_OUTPUT": str(out_env),
+        }
+        rc, out, err = self.run_cli(["--test", "aws", "--yes"], base_session_env)
+        self.assertEqual(rc, 1)
+        self.assertNotIn("Traceback", out + err)
+
+        rc, out, err = self.run_cli(["--test-clear", "aws"], base_session_env)
+        self.assertEqual(rc, 1)
+        self.assertNotIn("Traceback", out + err)
+
+        rc, out, err = self.run_cli(["--test-clear"], base_session_env)
+        self.assertEqual(rc, 0, err)
+        self.assertIn("Test environment snapshot is corrupt", err)
+        self.assertFalse(session_dir.exists())
+        env_text = out_env.read_text(encoding="utf-8")
+        self.assertIn("unset AWS_PROFILE", env_text)
+        self.assertIn("unset KUBECONFIG", env_text)
+
 
 if __name__ == "__main__":
     unittest.main()

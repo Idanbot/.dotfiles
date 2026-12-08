@@ -15,6 +15,10 @@ concurrency:
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
   native-vm:
     name: Install, restore, and reapply on ephemeral Ubuntu 24.04 VM
@@ -223,6 +227,16 @@ jobs:
                 --no-install-recommends desktop-file-utils fontconfig
               artifact_dir=/artifacts/native-resolute
               mkdir -p "$artifact_dir" "$HOME/.config"
+              collect_state() {
+                local rc=$?
+                if [[ -d "$HOME/.local/state/dotfiles" ]]; then
+                  mkdir -p "$artifact_dir/state"
+                  cp -a "$HOME/.local/state/dotfiles/." "$artifact_dir/state/" || true
+                fi
+                chmod -R u=rwX,go=rX "$artifact_dir" || true
+                exit "$rc"
+              }
+              trap collect_state EXIT
               printf "native restore sentinel\n" >"$HOME/.zshrc"
               chmod 600 "$HOME/.zshrc"
               printf "native symlink target\n" >/tmp/dotfiles-resolute-tmux.conf
@@ -300,9 +314,6 @@ jobs:
               desktop-file-validate "$HOME/.local/share/applications/kitty.desktop"
               fc-match "FiraMono Nerd Font" | grep -Fq "FiraMono"
               zsh -lic "command -v starship >/dev/null; command -v dot >/dev/null"
-              mkdir -p "$artifact_dir/state"
-              cp -a "$HOME/.local/state/dotfiles/." "$artifact_dir/state/"
-              chmod -R u=rwX,go=rX "$artifact_dir"
             '
       - name: Upload Ubuntu 26.04 acceptance bundle
         if: always()

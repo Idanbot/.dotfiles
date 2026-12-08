@@ -360,6 +360,9 @@ def check(root):
         assert services[name]["environment"]["E2E_EXPECT_PLATFORM"] == "ubuntu-26.04-native"
     for name in ("base-wsl-simulated", "agent", "cloud", "full", "full-native"):
         assert "UBUNTU_VERSION" not in services[name]["build"].get("args", {})
+    for name in ("base-wsl-simulated", "agent", "cloud", "full"):
+        assert services[name]["environment"]["E2E_EXPECT_PLATFORM"] == "ubuntu-24.04-wsl"
+    assert services["full-native"]["environment"]["E2E_EXPECT_PLATFORM"] == "ubuntu-24.04-native"
     assert services["full-native"]["environment"]["DOTFILES_WSL"] == "false"
     assert services["full"]["environment"]["DOTFILES_WSL"] == "true"
 
@@ -461,6 +464,7 @@ def check(root):
     assert "--changed true" in canary_steps[0]["run"]
     native_vm = workflows["native-vm-e2e.yml"]
     assert_monthly_cron(native_vm)
+    assert native_vm.get("defaults", {}).get("run", {}).get("shell") == "bash"
     assert {"native-vm", "native-resolute"} <= set(native_vm["jobs"])
     assert native_vm["jobs"]["native-vm"]["runs-on"] == "ubuntu-24.04"
     resolute_job = native_vm["jobs"]["native-resolute"]
@@ -470,6 +474,8 @@ def check(root):
     )
     assert "UBUNTU_VERSION=26.04" in resolute_commands
     assert "--target base" in resolute_commands
+    assert "trap collect_state EXIT" in resolute_commands
+    assert "chmod -R u=rwX,go=rX" in resolute_commands
     assert "/dotfiles/scripts/install.sh" in resolute_commands
     assert "/dotfiles/scripts/backup.sh restore" in resolute_commands
     assert "/dotfiles/scripts/doctor.sh --acceptance" in resolute_commands
