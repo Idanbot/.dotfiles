@@ -143,7 +143,7 @@ Reviewed repository baselines (`distro` uses signed APT repositories; `standalon
 | Category | Tools and Requested Versions |
 | --- | --- |
 | bootstrap | `chezmoi` 2.74.2 |
-| core | `bubblewrap` distro, `fzf` 0.75.0, `fd` 10.4.2, `ripgrep` 15.1.0, `bat` 0.26.1, `eza` 0.23.5, `lazygit` 0.66.3, `btop` 1.4.7, `starship` 1.27.0, `github_cli` 2.106.0, `jq` distro, `gojq` distro, `yq` distro, `pigz` distro, `zstd` distro, `htop` distro, `zoxide` distro, `direnv` distro, `git-delta` distro, `hyperfine` distro, `duf` distro, `sops` 3.13.3, `lazydocker` 0.25.2, `tealdeer` 1.9.1, `curlie` 1.8.2, `trippy` 0.13.0, `ast_grep` 0.51.3, `gitleaks` 8.30.1 |
+| core | `bubblewrap` distro, `fzf` 0.75.0, `fd` 10.4.2, `ripgrep` 15.1.0, `bat` 0.26.1, `eza` 0.23.5, `lazygit` 0.66.3, `btop` 1.4.7, `starship` 1.28.0, `github_cli` 2.106.0, `jq` distro, `gojq` distro, `yq` distro, `pigz` distro, `zstd` distro, `htop` distro, `zoxide` distro, `direnv` distro, `git-delta` distro, `hyperfine` distro, `duf` distro, `sops` 3.13.3, `lazydocker` 0.25.2, `tealdeer` 1.9.1, `curlie` 1.8.2, `trippy` 0.13.0, `ast_grep` 0.51.3, `gitleaks` 8.30.1 |
 | languages | `go` 1.27.4, `rust` 1.100.1, `cargo` 1.100.1, `node` 26.14.0, `npm` 12.2.3, `typescript` 7.0.2, `python` 3.14.10, `java` 25.0.5.1+2, `uv` 0.13.12 |
 | history | `atuin` 18.25.1 |
 | editor | `neovim` 0.12.7 |

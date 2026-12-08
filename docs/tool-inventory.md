@@ -17,7 +17,7 @@ Generated from `packages.yaml` and `packages.meta.yaml`. Update manifests first,
 | core | eza | 0.23.5 | github | dotfiles-binary | pinned-sha256 |
 | core | lazygit | 0.66.3 | github | dotfiles-binary | upstream-checksum |
 | core | btop | 1.4.7 | apt | apt | apt-signature |
-| core | starship | 1.27.0 | github | dotfiles-binary | upstream-checksum |
+| core | starship | 1.28.0 | github | dotfiles-binary | upstream-checksum |
 | core | github_cli | 2.106.0 | github | dotfiles-binary | pinned-sha256 |
 | core | jq | distro | apt | apt | apt-signature |
 | core | gojq | distro | apt | apt | apt-signature |
