@@ -46,6 +46,11 @@ else
   GCM_BIN_DIR="$(dirname "$(command -v git-credential-manager || printf '%s/git-credential-manager' "$HOME/.local/bin")")"
   if ! DOTFILES_BIN_DIR="$GCM_BIN_DIR" runtime_is_current git-credential-manager "$GCM_VERSION" \
     "$(observe_version git-credential-manager --version || true)"; then
+    ensure_libicu_runtime || {
+      rm -rf "$tmpdir"
+      log_error "Git Credential Manager runtime dependency (libicu) installation failed"
+      exit 1
+    }
     if ! (umask 022 && sudo dpkg -i "$tmpdir/$asset"); then
       apt_env apt-get -f -y install || {
         rm -rf "$tmpdir"

@@ -48,6 +48,42 @@ env -u USER \
 [[ "$(cat "$TMP_ROOT/captured-user")" == "$expected_user" ]]
 printf 'System configuration identity test passed\n'
 
+# ensure_libicu_runtime must skip when libicu is present, select the latest libicu<N>, and fail cleanly when absent.
+(
+  export HOME="$TMP_ROOT/icu-home" DOTFILES_SOURCE_DIR="$DOTFILES_DIR"
+  mkdir -p "$HOME" "$TMP_ROOT/icu-bin"
+  export PATH="$TMP_ROOT/icu-bin:$PATH"
+  # shellcheck source=scripts/lib.sh
+  source "$DOTFILES_DIR/scripts/lib.sh"
+
+  calls="$TMP_ROOT/icu-calls"
+  : >"$calls"
+  apt_update_once() { printf 'update\n' >>"$calls"; }
+  apt_install() { printf 'install %s\n' "$*" >>"$calls"; }
+  apt-cache() {
+    printf '%s\n' libicu74 libicu78 libicu4j-java libicu-dev
+  }
+
+  has_libicu_runtime() { return 0; }
+  ensure_libicu_runtime
+  [[ ! -s "$calls" ]]
+
+  has_libicu_runtime() { return 1; }
+  ensure_libicu_runtime
+  [[ "$(cat "$calls")" == $'update\ninstall libicu78' ]]
+
+  : >"$calls"
+  apt-cache() {
+    printf '%s\n' libicu-dev
+  }
+  if ensure_libicu_runtime 2>/dev/null; then
+    printf 'ensure_libicu_runtime unexpectedly succeeded without a numeric libicu package\n' >&2
+    exit 1
+  fi
+  [[ "$(cat "$calls")" == update ]]
+)
+printf 'libicu runtime resolution test passed\n'
+
 # Exercise real VS Code inventory caching with a synthetic native CLI.
 export VSCODE_LIST="$TMP_ROOT/extensions" VSCODE_CALLS="$TMP_ROOT/code-calls"
 awk '/^EXTENSIONS=\(/ { inside=1; next } inside && /^\)/ { exit } inside { gsub(/^[[:space:]]+|[[:space:]]+$/, ""); print }' \

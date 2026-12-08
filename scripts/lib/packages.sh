@@ -188,6 +188,24 @@ apt_install() {
   done
 }
 
+has_libicu_runtime() {
+  compgen -G '/usr/lib/*/libicuuc.so.*' >/dev/null 2>&1 ||
+    compgen -G '/lib/*/libicuuc.so.*' >/dev/null 2>&1 ||
+    PATH="$PATH:/sbin:/usr/sbin" ldconfig -p 2>/dev/null | grep -Fq 'libicuuc.so.'
+}
+
+ensure_libicu_runtime() {
+  has_libicu_runtime && return 0
+  apt_update_once || return 1
+  local icu_pkg=""
+  icu_pkg="$(apt-cache pkgnames libicu 2>/dev/null | grep -E '^libicu[0-9]+$' | sort -V | tail -1 || true)"
+  if [[ -z "$icu_pkg" ]]; then
+    log_error "Could not resolve an Ubuntu libicu runtime package"
+    return 1
+  fi
+  apt_install "$icu_pkg"
+}
+
 reconcile_apt_source() {
   local destination="$1" content="$2" obsolete stamp="" tmp
   shift 2
