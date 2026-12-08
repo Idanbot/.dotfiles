@@ -283,9 +283,11 @@ dotfiles_conflict_prompt() {
 }
 
 dotfiles_apply_selected_conflicts() {
-  local -a apply_targets=() protected_targets=() external_targets=() blocked_externals=() selected=() directory_targets=()
-  local line rel action all_action="" merge_status
-  local had_conflict=false
+  local -a apply_targets=() protected_targets=() external_roots=() external_targets=() blocked_externals=() selected=() directory_targets=()
+  local -A is_external=()
+  local line rel action all_action="" merge_status target destination_state
+  local external ancestor has_parent blocked covered external_output
+  local external_index=0 had_conflict=false
 
   if [[ "${CONFLICT_AUTO_APPROVE:-false}" == true ]]; then
     all_action=replace
@@ -295,18 +297,21 @@ dotfiles_apply_selected_conflicts() {
   while IFS= read -r line <&3; do
     line="${line%$'\r'}"
     [[ -n "$line" ]] || continue
-    rel="$(dotfiles_conflict_status_path "$line")"
+    rel="${line:3}"
+    rel="${rel#"${rel%%[![:space:]]*}"}"
     [[ -n "$rel" ]] || continue
+    target="$HOME/$rel"
 
     # Chezmoi reports parent directories as well as their files. Applying a
     # parent would bypass a user's decision for a skipped child, so directory
     # entries are handled by --include=dirs below and never applied directly.
-    if [[ -d "$HOME/$rel" && ! -L "$HOME/$rel" ]]; then
+    if [[ -d "$target" && ! -L "$target" ]]; then
       continue
     fi
 
     action=replace
-    if dotfiles_conflict_destination_modified "$line"; then
+    destination_state="${line:1:1}"
+    if [[ "$destination_state" =~ [AMDR] && (-f "$target" || -L "$target") ]]; then
       had_conflict=true
       if [[ "$all_action" == replace || "$all_action" == skip ]]; then
         action="$all_action"
@@ -369,45 +374,110 @@ dotfiles_apply_selected_conflicts() {
     return 0
   fi
 
-  local external target blocked external_output
-  external_output="$(chezmoi_with_retry managed --source="$CHEZMOI_SOURCE" --include=externals --path-style=absolute)" || return 1
+  external_output="$(chezmoi_with_retry managed --source="$CHEZMOI_SOURCE" --include=externals --path-style=absolute --no-tty)" || return 1
   while IFS= read -r external; do
     [[ -n "$external" ]] || continue
-    blocked=false
-    for target in "${protected_targets[@]}"; do
-      [[ "$target" != "$external" && "$target" != "$external/"* ]] || blocked=true
+    is_external["$external"]=1
+  done <<<"$external_output"
+
+  if ((${#is_external[@]} > 0)); then
+    for external in "${!is_external[@]}"; do
+      ancestor="$external"
+      has_parent=false
+      while [[ "$ancestor" == */* ]]; do
+        ancestor="${ancestor%/*}"
+        [[ -n "$ancestor" ]] || break
+        if [[ -n "${is_external[$ancestor]+present}" ]]; then
+          has_parent=true
+          break
+        fi
+      done
+      [[ "$has_parent" == true ]] || external_roots+=("$external")
     done
+    if ((${#external_roots[@]} > 0)); then
+      mapfile -t external_roots < <(printf '%s\n' "${external_roots[@]}" | LC_ALL=C sort)
+    fi
+  fi
+
+  for external in "${external_roots[@]}"; do
+    blocked=false
+    if ((${#protected_targets[@]} > 0)); then
+      for target in "${protected_targets[@]}"; do
+        if [[ "$target" == "$external" || "$target" == "$external/"* ]]; then
+          blocked=true
+          break
+        fi
+      done
+    fi
     if [[ "$blocked" == true ]]; then
       blocked_externals+=("$external")
       log_skip "Preserving external subtree containing reviewed or skipped destinations: $external"
     else
       external_targets+=("$external")
     fi
-  done <<<"$external_output"
-  for target in "${apply_targets[@]}"; do
-    blocked=false
-    for external in "${blocked_externals[@]}" "${external_targets[@]}"; do
-      [[ "$target" != "$external" && "$target" != "$external/"* ]] || blocked=true
-    done
-    [[ "$blocked" == true ]] || selected+=("$target")
   done
-  apply_targets=("${selected[@]}")
-  external_output="$(chezmoi_with_retry managed --source="$CHEZMOI_SOURCE" --include=dirs --path-style=absolute)" || return 1
+
+  if ((${#is_external[@]} > 0)); then
+    for target in "${apply_targets[@]}"; do
+      ancestor="$target"
+      covered=false
+      while :; do
+        if [[ -n "${is_external[$ancestor]+present}" ]]; then
+          covered=true
+          break
+        fi
+        [[ "$ancestor" == */* ]] || break
+        ancestor="${ancestor%/*}"
+        [[ -n "$ancestor" ]] || break
+      done
+      [[ "$covered" == true ]] || selected+=("$target")
+    done
+    apply_targets=("${selected[@]}")
+  fi
+
+  external_output="$(chezmoi_with_retry managed --source="$CHEZMOI_SOURCE" --include=dirs --path-style=absolute --no-tty)" || return 1
   while IFS= read -r external; do
     [[ -n "$external" ]] || continue
     blocked=false
-    for target in "${protected_targets[@]}"; do
-      [[ "$external" != "$target" && "$external" != "$target/"* ]] || blocked=true
-    done
+    if ((${#is_external[@]} > 0)); then
+      ancestor="$external"
+      while :; do
+        if [[ -n "${is_external[$ancestor]+present}" ]]; then
+          blocked=true
+          break
+        fi
+        [[ "$ancestor" == */* ]] || break
+        ancestor="${ancestor%/*}"
+        [[ -n "$ancestor" ]] || break
+      done
+    fi
+    if [[ "$blocked" == false && ${#protected_targets[@]} -gt 0 ]]; then
+      for target in "${protected_targets[@]}"; do
+        if [[ "$external" == "$target" || "$external" == "$target/"* ]]; then
+          blocked=true
+          break
+        fi
+      done
+    fi
     [[ "$blocked" == true ]] || directory_targets+=("$external")
   done <<<"$external_output"
-  if ((${#directory_targets[@]})); then
+
+  if ((${#directory_targets[@]} > 0)); then
+    log_info "Applying ${#directory_targets[@]} managed directory(ies)"
     chezmoi_with_retry apply --source="$CHEZMOI_SOURCE" --include=dirs --recursive=false --force --no-tty "${directory_targets[@]}" || return 1
   fi
   # Archives must precede managed overlays, including unchanged overlay files.
-  if ((${#external_targets[@]})); then
-    chezmoi_with_retry apply --source="$CHEZMOI_SOURCE" --include=externals --force --no-tty "${external_targets[@]}" || return 1
-    chezmoi_with_retry apply --source="$CHEZMOI_SOURCE" --exclude=scripts,externals --force --no-tty "${external_targets[@]}" || return 1
+  if ((${#external_targets[@]} > 0)); then
+    for external in "${external_targets[@]}"; do
+      external_index=$((external_index + 1))
+      if [[ "$external" == "$HOME/"* ]]; then
+        log_info "Applying external archive ($external_index/${#external_targets[@]}): ~/${external#"$HOME"/}"
+      else
+        log_info "Applying external archive ($external_index/${#external_targets[@]}): $external"
+      fi
+      chezmoi_with_retry apply --source="$CHEZMOI_SOURCE" --include=externals --force --no-tty "$external" || return 1
+      chezmoi_with_retry apply --source="$CHEZMOI_SOURCE" --exclude=scripts,externals --force --no-tty "$external" || return 1
+    done
   fi
   if [[ ${#apply_targets[@]} -gt 0 ]]; then
     log_info "Applying ${#apply_targets[@]} selected managed file(s)"

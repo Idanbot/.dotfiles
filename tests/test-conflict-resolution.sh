@@ -378,4 +378,82 @@ export CHEZMOI_STATUS_OUTPUT=$'MM .zshrc\nMM .zshrc'
 CONFLICT_AUTO_APPROVE=false
 dotfiles_apply_selected_conflicts <"$TMP_ROOT/conflict-input"
 
+# Large external trees under conflict mode collapse to minimal roots without O(N^2) stall.
+(
+  perf_root="$TMP_ROOT/perf"
+  export HOME="$perf_root/home"
+  export CHEZMOI_SOURCE="$perf_root/source"
+  export PATH="$perf_root/bin:$PATH"
+  export PERF_LOG="$perf_root/apply.log"
+  export PERF_HOME="$HOME"
+  mkdir -p "$HOME" "$CHEZMOI_SOURCE" "$perf_root/bin"
+  printf 'local bashrc\n' >"$HOME/.bashrc"
+  : >"$PERF_LOG"
+
+  cat >"$perf_root/bin/chezmoi" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+sub="${1:-}"
+shift || true
+case "$sub" in
+  managed)
+    if [[ "$*" == *'--include=externals'* ]]; then
+      for ext in .fzf .fzf-extra .oh-my-zsh .tmux/plugins/tpm; do
+        printf '%s/%s\n' "$PERF_HOME" "$ext"
+        for i in $(seq 1 550); do
+          printf '%s/%s/file-%04d\n' "$PERF_HOME" "$ext" "$i"
+        done
+      done
+    elif [[ "$*" == *'--include=dirs'* ]]; then
+      printf '%s/.config\n%s/.tmux\n%s/.tmux/plugins\n' "$PERF_HOME" "$PERF_HOME" "$PERF_HOME"
+      printf '%s/.fzf\n%s/.fzf/bin\n%s/.fzf-extra\n%s/.oh-my-zsh\n%s/.oh-my-zsh/plugins\n%s/.tmux/plugins/tpm\n' \
+        "$PERF_HOME" "$PERF_HOME" "$PERF_HOME" "$PERF_HOME" "$PERF_HOME" "$PERF_HOME"
+    fi
+    ;;
+  apply)
+    printf '%s\n' "$*" >>"$PERF_LOG"
+    ;;
+esac
+SH
+  chmod 755 "$perf_root/bin/chezmoi"
+
+  status_lines=$'MM .bashrc\n A .zshrc\n A .config/starship.toml'
+  status_lines+=$'\n A .oh-my-zsh\n A .oh-my-zsh/plugins\n A .tmux\n A .tmux/plugins\n A .fzf\n A .fzf-extra'
+  status_lines+="$(
+    for ext in .fzf .fzf-extra .oh-my-zsh .tmux/plugins/tpm; do
+      for i in $(seq 1 550); do
+        printf '\n A %s/file-%04d' "$ext" "$i"
+      done
+    done
+  )"
+  export CHEZMOI_STATUS_OUTPUT="$status_lines"
+  CONFLICT_AUTO_APPROVE=true
+  started="$(date +%s)"
+  dotfiles_apply_selected_conflicts
+  elapsed="$(($(date +%s) - started))"
+  ((elapsed <= 10)) || {
+    printf 'dotfiles_apply_selected_conflicts took too long (%ss)\n' "$elapsed" >&2
+    exit 1
+  }
+
+  ext_calls="$(grep -E -- '--include=externals' "$PERF_LOG")"
+  [[ "$(wc -l <<<"$ext_calls")" -eq 4 ]]
+  for expected_ext in .fzf .fzf-extra .oh-my-zsh .tmux/plugins/tpm; do
+    grep -Fq -- "--include=externals --force --no-tty $HOME/$expected_ext" "$PERF_LOG"
+    grep -Fq -- "--exclude=scripts,externals --force --no-tty $HOME/$expected_ext" "$PERF_LOG"
+  done
+  ! grep -Eq 'file-0001' "$PERF_LOG"
+
+  dir_line="$(grep -E -- '--include=dirs' "$PERF_LOG")"
+  [[ "$(grep -Fc -- '--include=dirs' "$PERF_LOG")" -eq 1 ]]
+  grep -Fq -- "$HOME/.config" <<<"$dir_line"
+  grep -Fq -- "$HOME/.tmux/plugins" <<<"$dir_line"
+  ! grep -Eq '\.oh-my-zsh|\.fzf|/tpm' <<<"$dir_line"
+
+  file_line="$(grep -E -- '--exclude=scripts,externals' "$PERF_LOG" | tail -1)"
+  grep -Fq -- "$HOME/.bashrc" <<<"$file_line"
+  grep -Fq -- "$HOME/.zshrc" <<<"$file_line"
+  grep -Fq -- "$HOME/.config/starship.toml" <<<"$file_line"
+)
+
 printf 'Conflict resolution test passed\n'

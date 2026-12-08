@@ -1260,18 +1260,18 @@ stage_source() {
       return 1
     }
     log_info "Using local source: $LOCAL_SOURCE"
-    chezmoi init --source="$LOCAL_SOURCE" "${CHEZMOI_INIT_ARGS[@]}"
+    chezmoi init --no-tty --source="$LOCAL_SOURCE" "${CHEZMOI_INIT_ARGS[@]}"
     CHEZMOI_SOURCE="$LOCAL_SOURCE"
   else
     source_path="$(chezmoi source-path 2>/dev/null || true)"
     if [[ -n "$source_path" && -d "$source_path/.git" ]]; then
       log_info "Updating existing source: $source_path"
       git -C "$source_path" pull --ff-only
-      chezmoi init --source="$source_path" "${CHEZMOI_INIT_ARGS[@]}"
+      chezmoi init --no-tty --source="$source_path" "${CHEZMOI_INIT_ARGS[@]}"
       CHEZMOI_SOURCE="$source_path"
     else
       log_info "Cloning source over HTTPS: $DOTFILES_REPO_URL"
-      chezmoi init "$DOTFILES_REPO_URL" "${CHEZMOI_INIT_ARGS[@]}"
+      chezmoi init --no-tty "$DOTFILES_REPO_URL" "${CHEZMOI_INIT_ARGS[@]}"
       CHEZMOI_SOURCE="$(chezmoi source-path)"
     fi
   fi
@@ -1293,7 +1293,7 @@ stage_source() {
 
 collect_chezmoi_status() {
   local status
-  if ! status="$(chezmoi_with_retry status --source="$CHEZMOI_SOURCE" --exclude=scripts)"; then
+  if ! status="$(chezmoi_with_retry status --source="$CHEZMOI_SOURCE" --exclude=scripts --no-tty)"; then
     log_error "Unable to calculate chezmoi status from $CHEZMOI_SOURCE"
     return 1
   fi
@@ -1302,6 +1302,7 @@ collect_chezmoi_status() {
 
 print_dry_run_summary() {
   local total
+  log_info "Checking chezmoi status and external archives"
   collect_chezmoi_status
   if [[ -z "$CHEZMOI_STATUS_OUTPUT" ]]; then
     log_info "Chezmoi dry run: no config changes pending"

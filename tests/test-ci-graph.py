@@ -1030,6 +1030,170 @@ try {
                 )
                 self.assertNotIn("/mnt/checkout", bootstrap["stdin"])
 
+    def test_bootstrap_stages_source_and_exports_artifacts_without_drvfs_chmod(self):
+        report = self.run_harness("success")
+        template = next(
+            c["stdin"]
+            for c in report["calls"]
+            if c["arguments"][0] == "--distribution"
+            and c["arguments"][3] == "dotfiles-e2e"
+        )
+        self.assertIn('"$HOME" == /home/dotfiles-e2e', template)
+        real_chmod = shutil.which("chmod")
+        self.assertIsNotNone(real_chmod)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            fake_home = root / "fake-home"
+            fake_home.mkdir()
+            host_workspace = root / "checkout with ' apostrophe"
+            host_artifacts = host_workspace / "artifacts/wsl"
+            host_workspace.mkdir()
+            (host_workspace / ".git").mkdir()
+            (host_workspace / ".git/config").write_text("[core]\n\tbare = false\n")
+            host_artifacts.mkdir(parents=True)
+            (host_artifacts / "stale.log").write_text("stale\n")
+            scripts_dir = host_workspace / "scripts"
+            scripts_dir.mkdir()
+            (scripts_dir / "install.sh").write_text(
+                """#!/usr/bin/env bash
+set -euo pipefail
+source_arg=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --source) source_arg="$2"; shift 2 ;;
+    *) shift ;;
+  esac
+done
+printf '%s\\n' "$source_arg" >>"$RECORD_SOURCES"
+printf '%s\\n' "$DOTFILES_LOG_FILE" >>"$RECORD_LOGS"
+touch "$DOTFILES_LOG_FILE"
+chmod 600 "$DOTFILES_LOG_FILE"
+if [[ "${MOCK_INSTALL_FAIL:-0}" == 1 ]]; then
+  printf 'pass-1-failure-sentinel\\n' >"$DOTFILES_LOG_FILE"
+  exit 42
+fi
+printf 'pass-log-for:%s\\n' "$(basename "$DOTFILES_LOG_FILE")" >"$DOTFILES_LOG_FILE"
+""",
+                encoding="utf-8",
+            )
+            (scripts_dir / "doctor.sh").write_text(
+                """#!/usr/bin/env bash
+printf '{"status":"ok","args":"%s"}\\n' "$*"
+""",
+                encoding="utf-8",
+            )
+            (scripts_dir / "backup.sh").write_text(
+                "#!/usr/bin/env bash\nexit 0\n", encoding="utf-8"
+            )
+            mock_bin = root / "bin"
+            mock_bin.mkdir()
+            (mock_bin / "id").write_text(
+                "#!/usr/bin/env bash\nprintf 'dotfiles-e2e\\n'\n", encoding="utf-8"
+            )
+            (mock_bin / "sudo").write_text(
+                "#!/usr/bin/env bash\nexit 0\n", encoding="utf-8"
+            )
+            (mock_bin / "chmod").write_text(
+                """#!/usr/bin/env bash
+for arg in "$@"; do
+  if [[ "$arg" == "$HOST_WORKSPACE"* || "$arg" == "$HOST_ARTIFACTS"* ]]; then
+    printf 'refusing DrvFs chmod on %s\\n' "$arg" >&2
+    exit 1
+  fi
+done
+exec "$REAL_CHMOD" "$@"
+""",
+                encoding="utf-8",
+            )
+            for exe in (mock_bin / "id", mock_bin / "sudo", mock_bin / "chmod"):
+                exe.chmod(0o755)
+            script = template.replace("== /home/dotfiles-e2e", f"== {fake_home}")
+
+            try:
+                host_workspace.chmod(0o555)
+                record_sources = root / "sources.log"
+                record_logs = root / "logs.log"
+                base_env = {
+                    **os.environ,
+                    "PATH": f"{mock_bin}:{os.environ['PATH']}",
+                    "HOME": str(fake_home),
+                    "WSL_DISTRO_NAME": "dotfiles-e2e-test",
+                    "HOST_WORKSPACE": str(host_workspace),
+                    "HOST_ARTIFACTS": str(host_artifacts),
+                    "REAL_CHMOD": real_chmod,
+                    "RECORD_SOURCES": str(record_sources),
+                    "RECORD_LOGS": str(record_logs),
+                }
+                completed = subprocess.run(
+                    [
+                        "bash",
+                        "-s",
+                        "--",
+                        str(host_workspace),
+                        str(host_artifacts),
+                    ],
+                    input=script,
+                    env=base_env,
+                    text=True,
+                    capture_output=True,
+                    timeout=20,
+                )
+                self.assertEqual(completed.returncode, 0, completed.stderr)
+                recorded_sources = record_sources.read_text().splitlines()
+                recorded_logs = record_logs.read_text().splitlines()
+                self.assertEqual(len(recorded_sources), 2)
+                staged_source = Path(recorded_sources[0])
+                stage_root = staged_source.parent
+                self.assertEqual(recorded_sources, [str(staged_source), str(staged_source)])
+                self.assertNotIn(str(host_workspace), recorded_sources)
+                self.assertTrue(stage_root.name.startswith("dotfiles-e2e."))
+                self.assertFalse(stage_root.exists())
+                for log_path in recorded_logs:
+                    self.assertTrue(log_path.startswith(str(stage_root)))
+                self.assertEqual(
+                    (host_artifacts / "pass-1.log").read_text(),
+                    "pass-log-for:pass-1.log\n",
+                )
+                self.assertEqual(
+                    (host_artifacts / "pass-2.log").read_text(),
+                    "pass-log-for:pass-2.log\n",
+                )
+                self.assertIn(
+                    "--acceptance --sections detect,core,zsh,terminal --json",
+                    (host_artifacts / "doctor.json").read_text(),
+                )
+                self.assertTrue((host_workspace / ".git/config").exists())
+
+                for artifact_name in ("pass-1.log", "pass-2.log", "doctor.json"):
+                    (host_artifacts / artifact_name).unlink()
+                record_sources.unlink()
+                record_logs.unlink()
+                failed = subprocess.run(
+                    [
+                        "bash",
+                        "-s",
+                        "--",
+                        str(host_workspace),
+                        str(host_artifacts),
+                    ],
+                    input=script,
+                    env={**base_env, "MOCK_INSTALL_FAIL": "1"},
+                    text=True,
+                    capture_output=True,
+                    timeout=20,
+                )
+                self.assertEqual(failed.returncode, 42, failed.stderr)
+                failed_stage_root = Path(record_sources.read_text().splitlines()[0]).parent
+                self.assertFalse(failed_stage_root.exists())
+                self.assertEqual(
+                    (host_artifacts / "pass-1.log").read_text(),
+                    "pass-1-failure-sentinel\n",
+                )
+                self.assertFalse((host_artifacts / "pass-2.log").exists())
+                self.assertFalse((host_artifacts / "doctor.json").exists())
+            finally:
+                host_workspace.chmod(0o755)
+
     def test_shell_guards_reject_personal_context_before_sudo(self):
         report = self.run_harness("success")
         script = next(

@@ -71,12 +71,40 @@ sudo -n true
 export PATH="$HOME/.local/bin:$PATH"
 export DOTFILES_WSL=true DOTFILES_CI=true DOTFILES_COLOR=always
 export DOTFILES_GIT_NAME='WSL E2E' DOTFILES_GIT_EMAIL='wsl-e2e@example.invalid'
+host_source="$1"
+host_artifacts="$2"
+stage_root="$(mktemp -d /tmp/dotfiles-e2e.XXXXXX)"
+stage_source="$stage_root/source"
+stage_artifacts="$stage_root/artifacts"
+mkdir -p "$stage_source" "$stage_artifacts"
+export_artifacts() {
+  local status=$?
+  local item
+  mkdir -p "$host_artifacts" 2>/dev/null || true
+  for item in "$stage_artifacts"/*; do
+    [[ -f "$item" ]] || continue
+    cat "$item" >"$host_artifacts/$(basename "$item")" || true
+  done
+  chmod -R u+rwX -- "$stage_root" 2>/dev/null || true
+  rm -rf -- "$stage_root" || true
+  return "$status"
+}
+trap export_artifacts EXIT
+tar -C "$host_source" \
+  --exclude=./.git \
+  --exclude=./artifacts \
+  --exclude=./.ruff_cache \
+  --exclude=./.pytest_cache \
+  --exclude=./__pycache__ \
+  -cf - . | tar -C "$stage_source" --no-same-permissions -xf -
+chmod -R u+rwX "$stage_source"
+chmod u+x "$stage_source/scripts/install.sh" "$stage_source/scripts/doctor.sh" "$stage_source/scripts/backup.sh"
 for pass in 1 2; do
-  DOTFILES_LOG_FILE="$2/pass-$pass.log" \
-    "$1/scripts/install.sh" --source "$1" --profile base --conflict-policy backup --yes
+  DOTFILES_LOG_FILE="$stage_artifacts/pass-$pass.log" \
+    "$stage_source/scripts/install.sh" --source "$stage_source" --profile base --conflict-policy backup --yes
 done
-"$1/scripts/doctor.sh" --acceptance --sections detect,core,zsh,terminal --json \
-  >"$2/doctor.json"
+"$stage_source/scripts/doctor.sh" --acceptance --sections detect,core,zsh,terminal --json \
+  >"$stage_artifacts/doctor.json"
 '@
   Invoke-Wsl -Arguments @(
     "--distribution", $distro, "--user", "dotfiles-e2e", "--exec", "bash", "-s", "--", $wslWorkspace, $wslArtifacts
