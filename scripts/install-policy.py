@@ -3,6 +3,7 @@
 
 import argparse
 import concurrent.futures
+import contextlib
 import datetime
 import functools
 import hashlib
@@ -628,6 +629,37 @@ def recommendations(root):
     return "\n".join(lines) + "\n"
 
 
+def runtime_fallback_paths(home=None):
+    """Return the same fallback runtime directories appended by scripts/lib.sh."""
+    base = Path(home) if home is not None else Path.home()
+    npm_prefix = os.environ.get("DOTFILES_NPM_PREFIX") or str(base / ".local/share/npm")
+    return [
+        str(base / ".local/bin"),
+        str(Path(npm_prefix) / "bin"),
+        str(base / ".cargo/bin"),
+        str(base / ".fzf/bin"),
+        "/usr/local/go/bin",
+    ]
+
+
+@contextlib.contextmanager
+def runtime_probe_path(home=None):
+    """Temporarily append scripts/lib.sh fallback runtime directories to PATH."""
+    previous = os.environ.get("PATH")
+    parts = previous.split(os.pathsep) if previous else []
+    for directory in runtime_fallback_paths(home):
+        if directory not in parts:
+            parts.append(directory)
+    os.environ["PATH"] = os.pathsep.join(parts)
+    try:
+        yield os.environ["PATH"]
+    finally:
+        if previous is None:
+            os.environ.pop("PATH", None)
+        else:
+            os.environ["PATH"] = previous
+
+
 def host_checks(home, sections):
     checks = []
     if ubuntu_label(platform.freedesktop_os_release()) == "unsupported" and os.environ.get("DOTFILES_ALLOW_UNSUPPORTED") != "1":
@@ -785,7 +817,8 @@ def main():
         return
     if args.command == "report":
         data = json.loads(args.plan.read_text())
-        warnings = report(data["tools"].values())
+        with runtime_probe_path(Path.home()):
+            warnings = report(data["tools"].values())
         atomic_json(args.plan.with_name("update-warnings.json"), warnings)
         return
     sections = args.sections.split(",")
@@ -808,17 +841,18 @@ def main():
         metadata = load_metadata(ROOT / "packages.meta.yaml")
         entries = selected(ROOT, sections)
         arch = "amd64" if platform.machine() == "x86_64" else "arm64"
-        def resolve_one(entry):
-            group, key = entry["id"].split(".")
-            return resolve(entry, metadata.get(group, {}).get(key, {}), arch, args.reviewed_baseline)
-        with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
-            tools = list(pool.map(resolve_one, entries))
-        for entry in tools:
-            entry["action"], entry["ownership"] = planned_action(entry)
-            group, key = entry["id"].split(".")
-            entry["decision"] = backend_decision(entry, metadata.get(group, {}).get(key, {}))
-            if entry["ownership"] in {"unknown-version", "unsupported-replacement"}:
-                checks.append(("WARN", f"{entry['id']}: {entry['action']}"))
+        with runtime_probe_path(Path.home()):
+            def resolve_one(entry):
+                group, key = entry["id"].split(".")
+                return resolve(entry, metadata.get(group, {}).get(key, {}), arch, args.reviewed_baseline)
+            with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+                tools = list(pool.map(resolve_one, entries))
+            for entry in tools:
+                entry["action"], entry["ownership"] = planned_action(entry)
+                group, key = entry["id"].split(".")
+                entry["decision"] = backend_decision(entry, metadata.get(group, {}).get(key, {}))
+                if entry["ownership"] in {"unknown-version", "unsupported-replacement"}:
+                    checks.append(("WARN", f"{entry['id']}: {entry['action']}"))
         data = {"schema": 1, "source": str(ROOT), "sections": sections, "reviewed_baseline": args.reviewed_baseline,
                 "resolved_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
                 "tools": {entry["id"]: entry for entry in tools}}

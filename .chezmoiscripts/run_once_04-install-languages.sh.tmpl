@@ -214,7 +214,6 @@ else
   ((_INSTALLED++)) || true
   log_success "uv $UV_VERSION installed"
 fi
-export PATH="$HOME/.local/bin:$PATH"
 
 PYTHON_VERSION="$(package_version languages python 3.14.6)"
 PYTHON_CURRENT="$(observe_version python3 --version || true)"

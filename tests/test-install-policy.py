@@ -767,6 +767,49 @@ class PolicyTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "eligible stable"):
                 policy.upgrade_candidate("cloud.aws_cli", "2.39.6", "", {}, requested="9.9.9")
 
+    def test_preflight_appends_runtime_fallbacks_while_preserving_host_path_check(self):
+        local_bin = self.home / ".local/bin"
+        cargo_bin = self.home / ".cargo/bin"
+        npm_prefix = self.home / "custom-npm"
+        npm_bin = npm_prefix / "bin"
+        for directory in (local_bin, cargo_bin, npm_bin):
+            directory.mkdir(parents=True)
+        for path, version_text in (
+            (local_bin / "uv", "uv 0.11.28"),
+            (cargo_bin / "rustc", "rustc 1.99.0"),
+            (npm_bin / "tsc", "Version 7.0.2"),
+        ):
+            path.write_text(f"#!/bin/sh\necho '{version_text}'\n")
+            path.chmod(0o755)
+
+        with patch.dict(os.environ, {"PATH": "/usr/bin:/bin", "DOTFILES_NPM_PREFIX": str(npm_prefix)}):
+            self.assertEqual(
+                policy.runtime_fallback_paths(self.home),
+                [
+                    str(local_bin),
+                    str(npm_bin),
+                    str(cargo_bin),
+                    str(self.home / ".fzf/bin"),
+                    "/usr/local/go/bin",
+                ],
+            )
+            with patch.object(policy.platform, "freedesktop_os_release", return_value={"ID": "ubuntu", "VERSION_ID": "24.04"}), \
+                    patch.object(policy.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "", "")):
+                args = ["policy", "preflight", "--source", str(ROOT), "--sections", "languages",
+                        "--reviewed-baseline", "--json"]
+                with patch.object(sys, "argv", args), contextlib.redirect_stdout(io.StringIO()) as output:
+                    policy.main()
+            self.assertEqual(os.environ["PATH"], "/usr/bin:/bin")
+
+        data = json.loads(output.getvalue())
+        self.assertIn(
+            ["WARN", "~/.local/bin is absent from PATH; restart the shell after installation"],
+            data["checks"],
+        )
+        self.assertEqual(data["tools"]["languages.uv"]["decision"]["evidence"]["path"], str(local_bin / "uv"))
+        self.assertEqual(data["tools"]["languages.rust"]["decision"]["evidence"]["path"], str(cargo_bin / "rustc"))
+        self.assertEqual(data["tools"]["languages.typescript"]["decision"]["evidence"]["path"], str(npm_bin / "tsc"))
+
 
 if __name__ == "__main__":
     unittest.main()
