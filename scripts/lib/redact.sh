@@ -8,7 +8,7 @@ redact_sensitive_output() {
   fi
   sed -u -E \
     -e "$ansi_expr" \
-    -e 's/((token|password|secret|api[_-]?key)[[:space:]]*[=:][[:space:]]*)[^[:space:]]+/\1[REDACTED]/Ig' \
-    -e 's/((authorization)[[:space:]]*[=:][[:space:]]*(bearer[[:space:]]+)?)[^[:space:]]+/\1[REDACTED]/Ig' \
+    -e 's/((token|password|secret|api[_-]?key)["\x27]?[[:space:]]*[=:][[:space:]]*)("[^"]*"|\x27[^\x27]*\x27|[^[:space:]]+)/\1[REDACTED]/Ig' \
+    -e 's/((authorization)["\x27]?[[:space:]]*[=:][[:space:]]*["\x27]?((bearer|basic)[[:space:]]+)?)[^[:space:]]+/\1[REDACTED]/Ig' \
     -e 's/(bearer[[:space:]]+)[^[:space:]]+/\1[REDACTED]/Ig'
 }

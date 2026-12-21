@@ -24,6 +24,7 @@ USAGE
 safe_relative_path() {
   local path="$1"
   [[ -n "$path" && "$path" != /* && "$path" != .. && "$path" != ../* ]] || return 1
+  [[ "$path" != *//* && "$path" != */ && "$path" != *[[:cntrl:]]* ]] || return 1
   [[ "$path" != */../* && "$path" != */.. ]] || return 1
   [[ "$path" != . && "$path" != ./* && "$path" != */./* && "$path" != */. ]]
 }
@@ -61,7 +62,7 @@ create_backup() (
   }
 
   umask 077
-  id="$(date -u '+%Y%m%dT%H%M%S%NZ')-${run_id//[^a-zA-Z0-9._-]/_}"
+  id="$(date -u '+%Y%m%dT%H%M%S%NZ').v2-${run_id//[^a-zA-Z0-9._-]/_}"
   mkdir -p "$BACKUP_ROOT"
   dir="$(mktemp -d "$BACKUP_ROOT/.pending-$id.XXXXXX")"
   local latest_temporary="$BACKUP_ROOT/.latest-$id"
@@ -74,7 +75,7 @@ create_backup() (
   chmod 700 "$STATE_ROOT" "$BACKUP_ROOT" "$dir" "$dir/files"
   printf 'path\ttype\tmode\tsha256\n' >"$manifest"
 
-  while IFS= read -r line; do
+  while IFS= read -r line || [[ -n "$line" ]]; do
     [[ -n "$line" ]] || continue
     rel="$(status_path "$line")"
     safe_relative_path "$rel" || {
@@ -108,6 +109,7 @@ create_backup() (
 
   printf 'run_id=%s\ncreated_at=%s\nhost=%s\n' \
     "$run_id" "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$(hostname)" >"$dir/metadata"
+  manifest_receipt "$id" "$manifest" >"$dir/inventory"
   chmod -R go-rwx "$dir"
   verify_backup_id "$id" "$dir"
   mv -T -- "$dir" "$BACKUP_ROOT/$id"
@@ -129,13 +131,21 @@ resolve_backup_id() {
   printf '%s\n' "$id"
 }
 
+manifest_receipt() {
+  local digest count
+  digest="$(sha256sum <"$2")" || return 1
+  count="$(wc -l <"$2")" || return 1
+  printf '%s\t%d\t%s\n' "$1" "$((count - 1))" "${digest%% *}"
+}
+
 verify_backup_id() {
   local id="$1" dir="${2:-$BACKUP_ROOT/$1}"
   local manifest="$dir/manifest.tsv"
   local files_root header rel type mode hash extra source parent_real files_real actual
+  local rows=0 payloads=0 actual_count
   declare -A seen=()
 
-  [[ -d "$dir" && ! -L "$dir" && -f "$manifest" ]] || {
+  [[ -d "$dir" && ! -L "$dir" && -f "$manifest" && ! -L "$manifest" ]] || {
     printf 'Invalid backup: %s\n' "$id" >&2
     return 1
   }
@@ -147,6 +157,20 @@ verify_backup_id() {
     printf 'Invalid backup manifest header: %s\n' "$id" >&2
     return 1
   }
+  if [[ "$id" =~ ^[0-9]+T[0-9]+Z\.v2- || -e "$dir/inventory" || -L "$dir/inventory" ]]; then
+    if [[ ! -f "$dir/inventory" || -L "$dir/inventory" || ! -f "$dir/metadata" || -L "$dir/metadata" ]] ||
+      ! manifest_receipt "$id" "$manifest" | cmp -s - "$dir/inventory"; then
+      printf 'Backup inventory mismatch: %s\n' "$id" >&2
+      return 1
+    fi
+  else
+    printf 'Warning: legacy backup has no manifest digest. Missing absent or directory rows cannot be detected.\n' >&2
+  fi
+  if [[ "$(tail -c 1 "$manifest" | wc -l)" != 1 ]] ||
+    ! awk -F '\t' 'NF != 4 {exit 1}' "$manifest"; then
+    printf 'Incomplete backup manifest: %s\n' "$id" >&2
+    return 1
+  fi
   files_root="$dir/files"
   [[ -d "$files_root" && ! -L "$files_root" ]] || {
     printf 'Invalid backup files directory: %s\n' "$id" >&2
@@ -158,6 +182,8 @@ verify_backup_id() {
   }
 
   while IFS=$'\t' read -r rel type mode hash extra; do
+    rows=$((rows + 1))
+    [[ "$rows" -gt 1 ]] || continue
     [[ -n "$rel" && -n "$type" && -n "$mode" && -n "$hash" && -z "$extra" ]] || {
       printf 'Invalid backup manifest row: %s\n' "$id" >&2
       return 1
@@ -201,12 +227,13 @@ verify_backup_id() {
             return 1
           }
         fi
+        payloads=$((payloads + 1))
         source="$files_root/$rel"
         parent_real="$(realpath -e -- "$(dirname "$source")")" || {
           printf 'Invalid backup parent: %s\n' "$rel" >&2
           return 1
         }
-        [[ "$parent_real" == "$files_real" || "$parent_real" == "$files_real/"* ]] || {
+        [[ "$parent_real" == "$(dirname -- "$files_real/$rel")" ]] || {
           printf 'Backup path escapes files directory: %s\n' "$rel" >&2
           return 1
         }
@@ -225,7 +252,12 @@ verify_backup_id() {
         return 1
         ;;
     esac
-  done < <(tail -n +2 "$manifest")
+  done <"$manifest"
+  actual_count="$(find "$files_root" ! -type d -printf . | wc -c)" || return 1
+  [[ "$actual_count" == "$payloads" && "$rows" == "$(wc -l <"$manifest")" ]] || {
+    printf 'Incomplete backup inventory: %s\n' "$id" >&2
+    return 1
+  }
 }
 
 verify_backup() {

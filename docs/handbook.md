@@ -193,15 +193,15 @@ dot restore <backup-id>
 scripts/reconcile-packages.sh --dry-run
 ```
 
-- **Backups & restore**: Snapshots stay hidden until verified and atomically published (failed copies never replace `latest`). Restore preflights every checksum, ancestor symlink, and file type before writing; removes formerly absent files and empty formerly absent directories (preserving files added later); and clears regular `.zshrc` bytecode caches (preserving symlinked caches with a warning).
-- **Resume**: Validates source fingerprint (ignoring validator caches, failing on unreadable files) and options; changed inputs require a new bootstrap. Re-runs `doctor`, keeps per-attempt summaries under `runs/<id>/attempts/`, and retains the apply backup ID.
+- **Backups & restore**: New snapshots bind the manifest digest and row count to the backup ID. Verification checks every saved payload and rejects extras. Legacy backups warn because missing rows for absent paths and directories are undetectable. These local checks detect corruption, and assume trusted private state. Snapshots stay hidden until verified and atomically published (failed copies never replace `latest`). Restore preflights every checksum, ancestor symlink, and file type before writing; removes formerly absent files and empty formerly absent directories (preserving files added later); and clears regular `.zshrc` bytecode caches (preserving symlinked caches with a warning).
+- **Resume**: The first successful resolution stores a SHA-256 digest of `versions.json` in `plan.json`. Resume rejects changed or missing resolutions and checks exact tool membership and backend decisions before replay. Only failures before resolution can retry discovery. Resume validates the source fingerprint (ignoring validator caches, failing on unreadable files) and options; changed inputs require a new bootstrap. Re-runs `doctor`, keeps per-attempt summaries under `runs/<id>/attempts/`, and retains the apply backup ID.
 - **Reconciliation**: Uses `scripts/sections.json` and canonical section fingerprints (manifest values, checksums, scripts), respecting saved selection (`--sections` overrides explicitly).
 - **Locking**: Stateful bootstrap, backup, restore, and reconcile serialize via `~/.local/state/dotfiles/bootstrap.lock`. Fails fast by default; pass `--lock-timeout <seconds>` or `DOTFILES_LOCK_TIMEOUT` to wait. Logging children never hold the lock open.
 - **Staged binary & manager rollback**: Binary/runtime/link publication smoke-tests candidates before switching and restores prior payloads/stamps/ledger entries on failure (or retains a private `records`/`previous`/`stamp` recovery dir). `npm` and `uv` updates lock and roll back per package + bindings + receipts (`uninstall` dry-runs verify identical ownership checks; legacy version-only Python receipts require manual review).
 
 ## Logs and Diagnostics
 
-Private state (`0700` dirs, `0600` files) lives under `~/.local/state/dotfiles/`: `bootstrap.lock`, `logs/bootstrap-<run-id>.{log,jsonl}` (20 retained by default; ANSI-stripped, secret-redacted, JSON-escaped), `runs/<id>/`, `backups/`, and `installed.tsv`. Set `DOTFILES_LOG=0` to disable logging, `DOTFILES_VERBOSE=1` for full `npm`/`uv` output, or `DOTFILES_COLOR=always|never|auto` / `NO_COLOR`.
+Private state (`0700` dirs, `0600` files) lives under `~/.local/state/dotfiles/`: `bootstrap.lock`, `logs/bootstrap-<run-id>.{log,jsonl}` (20 retained by default; ANSI-stripped, secret-redacted, JSON-escaped), `runs/<id>/`, `backups/`, and `installed.tsv`. Set `DOTFILES_LOG=0` to disable the text log. Private structured events and recovery state remain enabled. Set `DOTFILES_VERBOSE=1` for full `npm`/`uv` output, or `DOTFILES_COLOR=always|never|auto` / `NO_COLOR`.
 
 ```bash
 dot status

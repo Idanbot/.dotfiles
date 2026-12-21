@@ -21,6 +21,7 @@
     "behavior": {
       "platform_smoke": [
         "tests/test-environment.sh",
+        "tests/test-bootstrap-safety.sh",
         "tests/test-config-drift.py",
         "tests/test-dot-cli.sh",
         "tests/test-profiles.sh",

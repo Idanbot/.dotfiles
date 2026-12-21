@@ -193,6 +193,34 @@ class PolicyTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "discovery mode changed"):
                     policy.main()
 
+    def test_run_binds_first_resolution_even_without_completed_checkpoint(self):
+        plan = self.home / "versions.json"
+        run = self.home / "plan.json"
+        policy.atomic_json(run, {"schema": 2, "source": str(ROOT), "sections": "core"})
+        args = ["policy", "preflight", "--sections", "core", "--plan", str(plan),
+                "--run-plan", str(run), "--reviewed-baseline", "--resume", "--json"]
+        with patch.object(policy, "host_checks", return_value=[]), \
+                patch.object(policy, "selected", return_value=[self.entry()]), \
+                patch.object(policy.software, "probe", return_value=(None, {"version": "", "path": None})), \
+                patch.object(sys, "argv", args), contextlib.redirect_stdout(io.StringIO()):
+            policy.main()
+            original = plan.read_bytes()
+            with patch.object(policy, "resolve", side_effect=AssertionError("re-resolved")):
+                policy.main()
+                self.assertEqual(plan.read_bytes(), original)
+                for field in ("backend", "integrity"):
+                    data = json.loads(original)
+                    data["tools"]["core.github_cli"]["decision"][field] = "changed"
+                    with self.assertRaisesRegex(ValueError, "backend or integrity"):
+                        policy.validate_resolved(data)
+                for payload in (original + b" ", b"{}", None):
+                    if payload is None:
+                        plan.unlink()
+                    else:
+                        plan.write_bytes(payload)
+                    with self.assertRaisesRegex(ValueError, "version plan"):
+                        policy.main()
+
     def test_python_uv_source_uses_cpython_not_pypi(self):
         with patch.object(policy, "get_json", return_value=[{"name": "v3.14.9"}]) as fetch:
             self.assertEqual(policy.upstream({"id": "languages.python"}, {"source": "uv"})[0], "3.14.9")
@@ -644,8 +672,14 @@ class PolicyTests(unittest.TestCase):
         plan = self.home / "versions.json"
         data = {"schema": 1, "source": str(ROOT), "sections": ["core"], "tools": {}}
         policy.atomic_json(plan, data)
-        original = plan.read_bytes()
         args = ["policy", "preflight", "--source", str(ROOT), "--sections", "core", "--plan", str(plan), "--resume"]
+        with patch.object(sys, "argv", args), patch.object(policy, "host_checks", return_value=[]):
+            with self.assertRaisesRegex(ValueError, "tools differ"):
+                policy.main()
+        data["sections"] = ["detect"]
+        args[5] = "detect"
+        policy.atomic_json(plan, data)
+        original = plan.read_bytes()
         with patch.object(sys, "argv", args), patch.object(policy, "host_checks", return_value=[]), \
                 patch.object(policy, "resolve", side_effect=AssertionError("network used on resume")), \
                 contextlib.redirect_stdout(io.StringIO()):
