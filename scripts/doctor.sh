@@ -15,6 +15,7 @@ ACCEPTANCE=false
 JSON_OUTPUT=false
 QUICK=false
 STRICT=false
+OWNERSHIP=false
 READINESS=false
 VERIFY_ACCESS=false
 
@@ -60,12 +61,16 @@ while [[ $# -gt 0 ]]; do
       QUICK=true
       shift
       ;;
+    --ownership)
+      OWNERSHIP=true
+      shift
+      ;;
     --strict)
       STRICT=true
       shift
       ;;
     -h | --help)
-      printf 'Usage: scripts/doctor.sh [--acceptance] [--sections a,b | --all] [--json] [--quick] [--strict] [--readiness [--verify-access]]\n'
+      printf 'Usage: scripts/doctor.sh [--acceptance] [--sections a,b | --all] [--json] [--quick] [--strict] [--ownership] [--readiness [--verify-access]]\n'
       exit 0
       ;;
     *)
@@ -76,8 +81,8 @@ while [[ $# -gt 0 ]]; do
 done
 
 if [[ "$READINESS" == true ]]; then
-  if [[ "$ACCEPTANCE" == true || "$EXPLICIT_SELECTION" == true ]]; then
-    printf 'Readiness is advisory; do not combine it with installation acceptance or section selection\n' >&2
+  if [[ "$ACCEPTANCE" == true || "$EXPLICIT_SELECTION" == true || "$OWNERSHIP" == true ]]; then
+    printf 'Readiness is advisory; do not combine it with installation acceptance, section selection or ownership checks\n' >&2
     exit 2
   fi
   args=()
@@ -108,10 +113,13 @@ CHECKS=0
 FAILURES=0
 WARNINGS=0
 RESULTS="$(mktemp)"
-TMUX_CHECK_CONFIG=""
+TMUX_PROBE=""
 cleanup() {
   rm -f "$RESULTS"
-  [[ -z "$TMUX_CHECK_CONFIG" ]] || rm -f "$TMUX_CHECK_CONFIG"
+  if [[ -n "$TMUX_PROBE" ]]; then
+    timeout 3 tmux -S "$TMUX_PROBE/socket" kill-server >/dev/null 2>&1 || true
+    rm -rf -- "$TMUX_PROBE"
+  fi
 }
 trap cleanup EXIT
 
@@ -202,13 +210,38 @@ check_instruction_link() {
   fi
 }
 
+check_ownership() {
+  local ledger="$1" tool target stamp expected observed
+  while IFS=$'\t' read -r tool _ _ target _; do
+    # Package and manager receipts do not describe filesystem objects.
+    [[ "$target" == /* ]] || continue
+    stamp="$(ownership_stamp "$target")"
+    if [[ "$target" == / || "$target" == */. || "$target" == */.. ||
+      "$(realpath -m -- "$(dirname -- "$target")")" != "$(dirname -- "$target")" ||
+      "$(realpath -m -- "$(dirname -- "$stamp")")" != "$(dirname -- "$stamp")" || -L "$stamp" ]]; then
+      result fail ownership-unsafe "$tool has a redirected or unsafe path" "review the path and ownership record"
+    elif [[ ! -e "$target" && ! -L "$target" ]]; then
+      result fail ownership-missing "$tool target is missing" "review the owning section"
+    elif [[ ! -f "$stamp" || ! -r "$stamp" ]] || ! expected="$(<"$stamp")" ||
+      [[ ! "$expected" =~ ^[0-9a-f]{64}$ ]]; then
+      result warn ownership-unverifiable "$tool lacks a valid ownership stamp" "review the installation manually"
+    elif ! observed="$(managed_target_digest "$target" 2>/dev/null)" || [[ "$observed" == absent ]]; then
+      result fail ownership-unverifiable "$tool target cannot be hashed" "review the path and permissions"
+    elif [[ "$expected" != "$observed" ]]; then
+      result fail ownership-modified "$tool differs from its ownership stamp" "review local changes before updating"
+    else
+      result pass ownership-verified "$tool matches its ownership stamp"
+    fi
+  done <"$ledger"
+}
+
 check_ledger() {
   local ledger="$1" malformed duplicates
   [[ -f "$ledger" ]] || {
     result warn install-ledger "not created yet" "run a managed installation"
     return
   }
-  [[ -r "$ledger" ]] || {
+  [[ -r "$ledger" && ! -L "$ledger" ]] || {
     result fail install-ledger "cannot read $ledger" "check permissions on $ledger"
     return
   }
@@ -222,6 +255,9 @@ check_ledger() {
       "rerun the owning install sections to reconcile the ledger"
   else
     result pass install-ledger "$(wc -l <"$ledger") valid entries"
+  fi
+  if [[ "$OWNERSHIP" == true && "$malformed" == 0 ]]; then
+    check_ownership "$ledger"
   fi
 }
 
@@ -301,17 +337,14 @@ if selected tmux; then
   check_file "$HOME/.config/tmuxp/agent-workspace.yaml" agent-workspace
   check_file "$HOME/.config/dotfiles/agents.yaml" agent-registry
   if [[ "$QUICK" == false && -r "$HOME/.tmux.conf" ]]; then
-    TMUX_CHECK_CONFIG="$(mktemp)"
-    # Killing a probe server while TPM runs asynchronously can orphan plugin
-    # processes that recursively restart tmux. The probe only needs syntax.
-    if sed '\|^[[:space:]]*run[[:space:]]\+-b.*tpm/tpm|d' \
-      "$HOME/.tmux.conf" >"$TMUX_CHECK_CONFIG" 2>/dev/null &&
-      tmux -L dotfiles-doctor -f "$TMUX_CHECK_CONFIG" start-server 2>/dev/null; then
-      tmux -L dotfiles-doctor kill-server 2>/dev/null || true
-      result pass tmux-config "server accepted configuration"
+    TMUX_PROBE="$(mktemp -d)"
+    # Parse without executing plugins or hooks, even from a running tmux client.
+    if timeout 8 tmux -S "$TMUX_PROBE/socket" -f /dev/null start-server \; \
+      source-file -n "$HOME/.tmux.conf" >/dev/null 2>&1; then
+      result pass tmux-config "server accepted configuration syntax"
     else
-      result fail tmux-config "tmux rejected configuration" \
-        "run: tmux -L dotfiles-debug -f ~/.tmux.conf start-server"
+      result fail tmux-config "tmux rejected configuration or timed out" \
+        "review ~/.tmux.conf with tmux source-file -n"
     fi
   elif [[ "$QUICK" == false && -e "$HOME/.tmux.conf" ]]; then
     result fail tmux-config "unreadable $HOME/.tmux.conf" \

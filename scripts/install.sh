@@ -1462,8 +1462,6 @@ run_install_section() {
       DOTFILES_EVENT_LOG="$EVENT_LOG" \
       DOTFILES_COLOR_ACTIVE="$DOTFILES_COLOR_ACTIVE" \
       bash
-
-  /usr/bin/python3 "$CHEZMOI_SOURCE/scripts/section-state.py" --source "$CHEZMOI_SOURCE" --state "$STATE_ROOT" record "$section"
 }
 
 stage_doctor() {
@@ -1565,6 +1563,10 @@ fi
 run_stage update-report /usr/bin/python3 "$CHEZMOI_SOURCE/scripts/install-policy.py" report \
   --plan "$DOTFILES_VERSION_PLAN" --run-plan "$RUN_DIR/plan.json"
 
+if [[ "$RUN_DOCTOR" == true ]]; then
+  /usr/bin/python3 "$CHEZMOI_SOURCE/scripts/section-state.py" --source "$CHEZMOI_SOURCE" \
+    --state "$STATE_ROOT" --run-dir "$RUN_DIR" accept
+fi
 write_run_summary success
 if [[ -z "$ONLY_SECTION" ]]; then
   printf '%s\n' "$(join_by_comma "${SELECTED_SECTIONS[@]}")" >"$STATE_ROOT/selected-sections"

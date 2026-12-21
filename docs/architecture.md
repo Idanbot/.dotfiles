@@ -30,7 +30,7 @@ This prevents duplicate or opaque execution paths.
 ```text
 selector -> private run state -> prerequisites -> source -> preflight/version plan
          -> status -> transactional backup -> config/externals apply
-         -> ordered sections -> doctor -> summary
+         -> ordered sections -> doctor -> update report -> accept fingerprints -> summary
 ```
 
 Each stage writes a completion checkpoint only after success. Failure records
@@ -64,7 +64,7 @@ default:
 - `logs/`: plain text and JSONL event streams.
 - `runs/<id>/`: selected profile, source, checkpoints, status, and summary.
 - `backups/`: transactional destination snapshots and manifests, verified before restore.
-- `package-sections/`: hashes used for targeted reconciliation.
+- `package-sections/`: hashes used for targeted reconciliation, with input digests for explanations. The installer publishes after acceptance and a source digest recheck. Reconcile compares the resulting state under lock.
 - `installed.tsv`: ownership ledger for non-chezmoi installs.
 
 The ledger records tool, version, owner, target, section, and installation time.

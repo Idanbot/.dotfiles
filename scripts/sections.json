@@ -9,7 +9,7 @@
     "script": ".chezmoiscripts/run_once_before_01-install-core-packages.sh.tmpl",
     "manifest": ["core.github_cli", "core.bubblewrap", "core.jq", "core.yq", "core.zoxide", "core.direnv", "core.git-delta", "core.hyperfine", "core.duf"],
     "commands": ["git", "gh", "bwrap", "curl", "wget", "jq", "yq", "make", "unzip", "zoxide", "direnv", "delta", "hyperfine", "duf"],
-    "shared_inputs": ["scripts/lib.sh", "scripts/environment.sh", "scripts/lib/*.sh", "scripts/dotfiles/*.py", "scripts/install-policy.py", "scripts/catalog.py", "scripts/hashicorp-keyrings.py"]
+    "shared_inputs": ["scripts/lib.sh", "scripts/environment.sh", "scripts/lib/*.sh", "scripts/dotfiles/__init__.py", "scripts/dotfiles/metadata.py", "scripts/dotfiles/platforms.py", "scripts/dotfiles/releases.py", "scripts/dotfiles/replacements.py", "scripts/install-policy.py", "scripts/catalog.py", "scripts/hashicorp-keyrings.py"]
   },
   "zsh": {
     "order": 20, "description": "zsh and shell ecosystem", "dependencies": [],
@@ -22,61 +22,61 @@
     "exclude": ["core.github_cli", "core.bubblewrap", "core.jq", "core.yq", "core.zoxide", "core.direnv", "core.git-delta", "core.hyperfine", "core.duf"],
     "externals": [".fzf"],
     "commands": ["fzf", "rg", "fdfind", "fd", "batcat", "bat", "btop", "eza", "lazygit", "starship", "sops", "lazydocker", "tldr", "curlie", "trip", "ast-grep", "gitleaks", "gojq", "pigz", "zstd"],
-    "shared_inputs": ["scripts/lib.sh", "scripts/environment.sh", "scripts/lib/*.sh", "scripts/dotfiles/*.py", "scripts/install-policy.py", "scripts/catalog.py", "scripts/hashicorp-keyrings.py"]
+    "shared_inputs": ["scripts/lib.sh", "scripts/environment.sh", "scripts/lib/*.sh", "scripts/dotfiles/__init__.py", "scripts/dotfiles/metadata.py", "scripts/dotfiles/platforms.py", "scripts/dotfiles/releases.py", "scripts/dotfiles/replacements.py", "scripts/install-policy.py", "scripts/catalog.py", "scripts/hashicorp-keyrings.py"]
   },
   "languages": {
     "order": 40, "description": "Go, Rust, Node.js, TypeScript, Python, Java", "dependencies": [],
     "script": ".chezmoiscripts/run_once_04-install-languages.sh.tmpl", "manifest": ["languages"], "files": ["scripts/python-installer.sh"],
     "commands": ["go", "rustc", "cargo", "node", "npm", "tsc", "uv", "uvx", "java"], "stable_commands": ["go", "rustc", "cargo", "node", "npm", "tsc"],
-    "shared_inputs": ["scripts/lib.sh", "scripts/environment.sh", "scripts/lib/*.sh", "scripts/dotfiles/*.py", "scripts/install-policy.py", "scripts/catalog.py", "scripts/hashicorp-keyrings.py"]
+    "shared_inputs": ["scripts/lib.sh", "scripts/environment.sh", "scripts/lib/*.sh", "scripts/dotfiles/__init__.py", "scripts/dotfiles/metadata.py", "scripts/dotfiles/platforms.py", "scripts/dotfiles/releases.py", "scripts/dotfiles/replacements.py", "scripts/install-policy.py", "scripts/catalog.py", "scripts/hashicorp-keyrings.py"]
   },
   "history": {
     "order": 45, "description": "optional Atuin (activation remains local/manual)", "dependencies": [],
     "script": ".chezmoiscripts/run_once_04b-install-history.sh.tmpl", "manifest": ["history"], "commands": ["atuin"],
-    "shared_inputs": ["scripts/lib.sh", "scripts/environment.sh", "scripts/lib/*.sh", "scripts/dotfiles/*.py", "scripts/install-policy.py", "scripts/catalog.py"]
+    "shared_inputs": ["scripts/lib.sh", "scripts/environment.sh", "scripts/lib/*.sh", "scripts/dotfiles/__init__.py", "scripts/dotfiles/metadata.py", "scripts/dotfiles/platforms.py", "scripts/dotfiles/releases.py", "scripts/dotfiles/replacements.py", "scripts/install-policy.py", "scripts/catalog.py"]
   },
   "cloud": {
     "order": 50, "description": "Docker, kubectl, Helm, Terraform, cloud CLIs", "dependencies": ["languages"],
     "script": ".chezmoiscripts/run_once_05-install-containers-cloud.sh.tmpl", "manifest": ["cloud", "database"], "files": ["scripts/install-uv-tool.sh"],
     "commands": ["docker", "kubectl", "helm", "terraform", "ansible", "k9s", "aws", "gcloud", "az", "cloudflared", "cloud-context", "kfzf", "s5cmd", "kcat", "stern", "helmfile", "kubectx", "kubens", "kubecolor", "pgloader", "usql", "iredis", "cloudflare-ssh", "kubectl-radar"], "optional_commands": ["radar"],
-    "shared_inputs": ["scripts/lib.sh", "scripts/environment.sh", "scripts/lib/*.sh", "scripts/dotfiles/*.py", "scripts/install-policy.py", "scripts/catalog.py", "scripts/hashicorp-keyrings.py", "scripts/keys/aws-cli.asc"]
+    "shared_inputs": ["scripts/lib.sh", "scripts/environment.sh", "scripts/lib/*.sh", "scripts/dotfiles/__init__.py", "scripts/dotfiles/metadata.py", "scripts/dotfiles/platforms.py", "scripts/dotfiles/releases.py", "scripts/dotfiles/replacements.py", "scripts/install-policy.py", "scripts/catalog.py", "scripts/hashicorp-keyrings.py", "scripts/keys/aws-cli.asc"]
   },
   "tmux": {
     "order": 60, "description": "tmux and tmuxp", "dependencies": ["languages"],
     "script": ".chezmoiscripts/run_once_06-install-tmux-ecosystem.sh.tmpl", "manifest": ["terminal.tmux", "terminal.tmuxp"], "externals": [".tmux/plugins"],
     "commands": ["tmux", "dot-workspace", "dot-agent-launch"],
-    "shared_inputs": ["scripts/lib.sh", "scripts/environment.sh", "scripts/lib/*.sh", "scripts/dotfiles/*.py", "scripts/install-policy.py", "scripts/catalog.py", "scripts/hashicorp-keyrings.py"]
+    "shared_inputs": ["scripts/lib.sh", "scripts/environment.sh", "scripts/lib/*.sh", "scripts/dotfiles/__init__.py", "scripts/dotfiles/metadata.py", "scripts/dotfiles/platforms.py", "scripts/dotfiles/releases.py", "scripts/dotfiles/replacements.py", "scripts/install-policy.py", "scripts/catalog.py", "scripts/hashicorp-keyrings.py"]
   },
   "neovim": {
     "order": 70, "description": "Neovim", "dependencies": [],
     "script": ".chezmoiscripts/run_once_07-install-neovim.sh.tmpl", "manifest": ["editor"], "commands": ["nvim"],
-    "shared_inputs": ["scripts/lib.sh", "scripts/environment.sh", "scripts/lib/*.sh", "scripts/dotfiles/*.py", "scripts/install-policy.py", "scripts/catalog.py"]
+    "shared_inputs": ["scripts/lib.sh", "scripts/environment.sh", "scripts/lib/*.sh", "scripts/dotfiles/__init__.py", "scripts/dotfiles/metadata.py", "scripts/dotfiles/platforms.py", "scripts/dotfiles/releases.py", "scripts/dotfiles/replacements.py", "scripts/install-policy.py", "scripts/catalog.py"]
   },
   "ai": {
     "order": 80, "description": "AI CLIs", "dependencies": ["languages"],
     "script": ".chezmoiscripts/run_once_08-install-ai-tools.sh.tmpl", "manifest": ["ai_tools"], "files": ["scripts/install-uv-tool.sh", "scripts/omp-settings.py"],
     "commands": ["claude", "codex", "agy", "opencode", "omp", "bun", "graphify", "rtk", "agent-mcp", "dot-privacy"],
-    "shared_inputs": ["scripts/lib.sh", "scripts/environment.sh", "scripts/lib/*.sh", "scripts/dotfiles/*.py", "scripts/install-policy.py", "scripts/catalog.py"]
+    "shared_inputs": ["scripts/lib.sh", "scripts/environment.sh", "scripts/lib/*.sh", "scripts/dotfiles/__init__.py", "scripts/dotfiles/metadata.py", "scripts/dotfiles/platforms.py", "scripts/dotfiles/releases.py", "scripts/dotfiles/replacements.py", "scripts/install-policy.py", "scripts/catalog.py"]
   },
   "media": {
     "order": 90, "description": "native media tools", "dependencies": ["languages"], "native_only": true,
     "script": ".chezmoiscripts/run_once_09-install-media-tools.sh.tmpl", "manifest": ["media"], "files": ["scripts/install-uv-tool.sh"], "commands": ["yt-dlp", "rmpc", "cava"],
-    "shared_inputs": ["scripts/lib.sh", "scripts/environment.sh", "scripts/lib/*.sh", "scripts/dotfiles/*.py", "scripts/install-policy.py", "scripts/catalog.py", "scripts/hashicorp-keyrings.py"]
+    "shared_inputs": ["scripts/lib.sh", "scripts/environment.sh", "scripts/lib/*.sh", "scripts/dotfiles/__init__.py", "scripts/dotfiles/metadata.py", "scripts/dotfiles/platforms.py", "scripts/dotfiles/releases.py", "scripts/dotfiles/replacements.py", "scripts/install-policy.py", "scripts/catalog.py", "scripts/hashicorp-keyrings.py"]
   },
   "fonts": {
     "order": 100, "description": "Nerd Fonts", "dependencies": [],
     "script": ".chezmoiscripts/run_once_10-install-fonts.sh.tmpl", "manifest": ["fonts"], "commands": [],
-    "shared_inputs": ["scripts/lib.sh", "scripts/environment.sh", "scripts/lib/*.sh", "scripts/dotfiles/*.py", "scripts/install-policy.py", "scripts/catalog.py"]
+    "shared_inputs": ["scripts/lib.sh", "scripts/environment.sh", "scripts/lib/*.sh", "scripts/dotfiles/__init__.py", "scripts/dotfiles/metadata.py", "scripts/dotfiles/platforms.py", "scripts/dotfiles/releases.py", "scripts/dotfiles/replacements.py", "scripts/install-policy.py", "scripts/catalog.py"]
   },
   "desktop": {
     "order": 110, "description": "native desktop tools", "dependencies": [], "native_only": true,
     "script": ".chezmoiscripts/run_once_11-install-desktop.sh.tmpl", "manifest": ["terminal.kitty"], "files": ["scripts/install-kitty.sh"], "commands": ["kitty"],
-    "shared_inputs": ["scripts/lib.sh", "scripts/environment.sh", "scripts/lib/*.sh", "scripts/dotfiles/*.py", "scripts/install-policy.py", "scripts/catalog.py", "scripts/hashicorp-keyrings.py"]
+    "shared_inputs": ["scripts/lib.sh", "scripts/environment.sh", "scripts/lib/*.sh", "scripts/dotfiles/__init__.py", "scripts/dotfiles/metadata.py", "scripts/dotfiles/platforms.py", "scripts/dotfiles/releases.py", "scripts/dotfiles/replacements.py", "scripts/install-policy.py", "scripts/catalog.py", "scripts/hashicorp-keyrings.py"]
   },
   "system": {
     "order": 120, "description": "system configuration", "dependencies": [],
     "script": ".chezmoiscripts/run_once_12-configure-system.sh.tmpl", "manifest": ["system"], "commands": ["git-credential-manager", "git-credential-dotfiles", "ssh-key-load"],
-    "shared_inputs": ["scripts/lib.sh", "scripts/environment.sh", "scripts/lib/*.sh", "scripts/dotfiles/*.py", "scripts/install-policy.py", "scripts/catalog.py"]
+    "shared_inputs": ["scripts/lib.sh", "scripts/environment.sh", "scripts/lib/*.sh", "scripts/dotfiles/__init__.py", "scripts/dotfiles/metadata.py", "scripts/dotfiles/platforms.py", "scripts/dotfiles/releases.py", "scripts/dotfiles/replacements.py", "scripts/install-policy.py", "scripts/catalog.py"]
   },
   "theme": {
     "order": 130, "description": "Catppuccin theme assets", "dependencies": [],

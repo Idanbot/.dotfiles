@@ -117,6 +117,11 @@ class ConvergenceTests(unittest.TestCase):
             MODULE.differences(before, self.capture()),
         )
 
+    def test_repeatable_drift_is_not_clean_convergence(self):
+        state = self.capture("private diff fixture")
+        self.assertNotIn("private diff fixture", str(state))
+        self.assertIn("Final managed configuration", MODULE.differences(state, state)[0])
+
     def test_new_diff_and_backup_are_detected(self):
         before = self.capture()
         self.assertTrue(MODULE.differences(before, self.capture("new config diff")))

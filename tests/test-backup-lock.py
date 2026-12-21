@@ -238,8 +238,11 @@ class BackupLockTests(unittest.TestCase):
     def test_reconcile_hands_off_lock_to_its_installer_without_deadlock(self):
         runner = self.home / "run-section"
         runner.write_text(
-            '#!/bin/sh\nflock -n "$DOTFILES_STATE_DIR/bootstrap.lock" sh -c \'echo installed > "$HOME/installed"\'\n'
+            '#!/bin/sh\nset -e\nflock -n "$DOTFILES_STATE_DIR/bootstrap.lock" sh -c \'echo installed > "$HOME/installed"\'\n'
         )
+        with runner.open("a") as script:
+            script.write('/usr/bin/python3 "$DOTFILES_SOURCE_DIR/scripts/section-state.py" '
+                         '--source "$DOTFILES_SOURCE_DIR" --state "$DOTFILES_STATE_DIR" record "$1"\n')
         runner.chmod(0o755)
         result = subprocess.run(
             [
