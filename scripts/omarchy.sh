@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
 # Functions for the Omarchy profile in install.sh and the scoped dot command.
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  printf 'Run scripts/install.sh --profile omarchy --print-plan from a local checkout.\n' >&2
+  exit 2
+fi
 
 OMARCHY_SOURCE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 # shellcheck source=scripts/environment.sh
