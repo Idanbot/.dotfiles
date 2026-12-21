@@ -116,7 +116,7 @@ CONFLICTS="$DOTFILES_DIR/scripts/conflicts.sh"
 for expected in \
   'run_stage "section-$section"' \
   'DOTFILES_FAIL_AT' \
-  'scripts/backup.sh create' \
+  'scripts/backup.sh" create' \
   'chezmoi_with_retry apply --source="$CHEZMOI_SOURCE" --exclude=scripts --force' \
   '--no-tty' \
   'HAS_CONTROLLING_TTY' \

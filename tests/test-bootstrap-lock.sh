@@ -79,7 +79,7 @@ assert_no_lock_ipc() {
 lifecycle_home="$TEST_HOME/lifecycle-home"
 lifecycle_state="$TEST_HOME/lifecycle-state"
 lifecycle_bin="$TEST_HOME/lifecycle-bin"
-lifecycle_source="$TEST_HOME/lifecycle-source"
+lifecycle_source="$TEST_HOME/lifecycle source"
 mkdir -p "$lifecycle_home" "$lifecycle_state" "$lifecycle_bin" \
   "$lifecycle_source/.chezmoiscripts" "$lifecycle_source/scripts"
 cat >"$lifecycle_bin/sudo" <<'EOF'
