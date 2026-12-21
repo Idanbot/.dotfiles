@@ -98,6 +98,8 @@ If namespaces are blocked (e.g., restricted WSL/containers) or a tool needs unmo
 
 `--with` starts from `base` and automatically resolves the `languages` dependency for `ai`, `tmux`, and `media`. `--sections` is exact expert mode without dependency expansion.
 
+Explicit selectors take precedence over `machine.conf`, then the last installed sections, then first-run defaults. This applies to `dot sync` and the default `dot preflight`. Use `dot sync --print-plan` to preview locally without pulling. A real sync holds the bootstrap lock across the fast-forward and installation. Doctor and reconcile inspect the installed selection even if a new profile is pending.
+
 Standard `cat` and `ls` are never shadowed by aliases. When `kubecolor` is installed, interactive Bash/Zsh alias `kubectl` to `kubecolor` while keeping completions and leaving scripts on plain `kubectl` (`DOTFILES_DISABLE_KUBECOLOR=1` disables the interactive alias).
 
 ## Reliability Model
@@ -167,6 +169,8 @@ When active `uv` cannot resolve the pinned Python, preflight validates a tempora
 ./scripts/install.sh --conflict-policy skip --profile base --yes     # keep existing, apply dirs/externals
 ./scripts/install.sh --conflict-policy abort --profile base --yes    # stop on any pending change
 ```
+
+Global `skip` backs up pending destinations and preserves conflicting external trees even with `--yes`. It can still apply clean archives and directories.
 
 Under `backup` in an interactive terminal, the installer snapshots destinations first, displays a bounded redacted diff (`DOTFILES_DIFF_LINES=160` default; internal helper/catalog files prompt for `d` instead of auto-printing), and offers:
 

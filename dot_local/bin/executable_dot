@@ -51,6 +51,10 @@ case "${1:-}" in
     ;;
   preflight)
     shift
+    if [[ " $* " != *" --sections "* && " $* " != *" --sections="* ]]; then
+      selection="$("$SOURCE/scripts/install.sh" --source "$SOURCE" --yes --print-plan)"
+      set -- --sections "$(sed -n 's/^sections=//p' <<<"$selection")" "$@"
+    fi
     exec /usr/bin/python3 "$SOURCE/scripts/install-policy.py" preflight --source "$SOURCE" "$@"
     ;;
   tools | catalog)
@@ -75,12 +79,28 @@ case "${1:-}" in
   diff) exec chezmoi diff ;;
   sync)
     shift
-    if [[ -n "$(git -C "$SOURCE" status --porcelain)" ]]; then
+    args=("$@")
+    while (($#)); do
+      case "$1" in
+        --print-plan | --list-options | --help | -h | --resume | --resume=*)
+          exec "$SOURCE/scripts/install.sh" --source "$SOURCE" --yes "${args[@]}"
+          ;;
+        --lock-timeout) export DOTFILES_LOCK_TIMEOUT="${2:?missing timeout}" ;;
+        --lock-timeout=*) export DOTFILES_LOCK_TIMEOUT="${1#*=}" ;;
+      esac
+      shift
+    done
+    # Keep the same open file description locked from status through bootstrap.
+    source "$SOURCE/scripts/lib/state-lock.sh"
+    state_operation_lock "$STATE_ROOT"
+    changes="$(git -C "$SOURCE" status --porcelain)"
+    if [[ -n "$changes" ]]; then
       printf 'Source has local changes; commit or stash them before sync\n' >&2
       exit 1
     fi
-    git -C "$SOURCE" pull --ff-only
-    exec "$SOURCE/scripts/install.sh" --source "$SOURCE" --yes "$@"
+    (state_operation_unlock && git -C "$SOURCE" pull --ff-only)
+    export DOTFILES_SYNC_LOCK_FD="$STATE_OPERATION_FD"
+    exec "$SOURCE/scripts/install.sh" --source "$SOURCE" --yes "${args[@]}"
     ;;
   doctor)
     shift
@@ -110,7 +130,11 @@ case "${1:-}" in
   profile)
     config="${XDG_CONFIG_HOME:-$HOME/.config}/dotfiles/machine.conf"
     if [[ -z "${2:-}" ]]; then
-      [[ -f "$config" ]] && cat "$config" || printf 'profile=full\n'
+      if [[ -f "$config" ]]; then
+        cat "$config"
+      else
+        "$SOURCE/scripts/install.sh" --source "$SOURCE" --yes --print-plan | sed -n '/^profile=/p'
+      fi
       exit 0
     fi
     case "$2" in minimal | base | developer | agent | cloud | full) ;; *)

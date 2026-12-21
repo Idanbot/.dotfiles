@@ -288,8 +288,14 @@ dotfiles_apply_selected_conflicts() {
   local line rel action all_action="" merge_status target destination_state
   local external ancestor has_parent blocked covered external_output
   local external_index=0 had_conflict=false
+  local skip_config=false
 
-  if [[ "${CONFLICT_AUTO_APPROVE:-false}" == true ]]; then
+  if [[ "${DOTFILES_CONFLICT_POLICY:-backup}" == skip ]]; then
+    # Never fall through to the unrestricted fast path, even on a clean status.
+    skip_config=true
+    had_conflict=true
+    all_action=skip
+  elif [[ "${CONFLICT_AUTO_APPROVE:-false}" == true ]]; then
     all_action=replace
     log_info "Non-interactive conflict mode: replacing pending destinations after backup"
   fi
@@ -311,7 +317,7 @@ dotfiles_apply_selected_conflicts() {
 
     action=replace
     destination_state="${line:1:1}"
-    if [[ "$destination_state" =~ [AMDR] && (-f "$target" || -L "$target") ]]; then
+    if [[ ("$destination_state" =~ [AMDR] || "$skip_config" == true) && (-e "$target" || -L "$target") ]]; then
       had_conflict=true
       if [[ "$all_action" == replace || "$all_action" == skip ]]; then
         action="$all_action"
@@ -403,7 +409,7 @@ dotfiles_apply_selected_conflicts() {
     blocked=false
     if ((${#protected_targets[@]} > 0)); then
       for target in "${protected_targets[@]}"; do
-        if [[ "$target" == "$external" || "$target" == "$external/"* ]]; then
+        if [[ "$target" == "$external" || "$target" == "$external/"* || "$external" == "$target/"* ]]; then
           blocked=true
           break
         fi
@@ -476,8 +482,13 @@ dotfiles_apply_selected_conflicts() {
         log_info "Applying external archive ($external_index/${#external_targets[@]}): $external"
       fi
       chezmoi_with_retry apply --source="$CHEZMOI_SOURCE" --include=externals --force --no-tty "$external" || return 1
-      chezmoi_with_retry apply --source="$CHEZMOI_SOURCE" --exclude=scripts,externals --force --no-tty "$external" || return 1
+      if [[ "$skip_config" != true ]]; then
+        chezmoi_with_retry apply --source="$CHEZMOI_SOURCE" --exclude=scripts,externals --force --no-tty "$external" || return 1
+      fi
     done
+  fi
+  if [[ "$skip_config" == true ]]; then
+    return 0
   fi
   if [[ ${#apply_targets[@]} -gt 0 ]]; then
     log_info "Applying ${#apply_targets[@]} selected managed file(s)"

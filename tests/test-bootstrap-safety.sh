@@ -333,6 +333,15 @@ printf '%s  chezmoi_%s_linux_%s.tar.gz\n' "$good_sha" "$expected_cz" "$arch_cz" 
     esac
   }
   source "$temporary/chezmoi-fallback.sh"
+  mkdir -p "$HOME/.local/bin"
+  printf 'user-owned\n' >"$HOME/.local/bin/chezmoi"
+  if install_chezmoi_fallback >/dev/null 2>&1; then exit 1; fi
+  grep -Fxq user-owned "$HOME/.local/bin/chezmoi"
+  rm "$HOME/.local/bin/chezmoi"
+  ln -s missing "$HOME/.local/bin/chezmoi"
+  if install_chezmoi_fallback >/dev/null 2>&1; then exit 1; fi
+  [[ -L "$HOME/.local/bin/chezmoi" && ! -e "$DOTFILES_STATE_DIR/installed.tsv" ]]
+  rm "$HOME/.local/bin/chezmoi"
   install_chezmoi_fallback
   [[ -x "$HOME/.local/bin/chezmoi" ]]
   [[ -z "$(find "$TMPDIR" -mindepth 1 -print)" ]]
@@ -342,6 +351,9 @@ printf '%s  chezmoi_%s_linux_%s.tar.gz\n' "$good_sha" "$expected_cz" "$arch_cz" 
   source "$DOTFILES_DIR/scripts/lib.sh"
   target_is_owned "$HOME/.local/bin/chezmoi"
 
+  # Use a fresh path so checksum rejection is tested independently of preservation.
+  export HOME="$temporary/cz-empty-home"
+  mkdir -p "$HOME"
   printf '%064d  chezmoi_%s_linux_%s.tar.gz\n' 0 "$expected_cz" "$arch_cz" >"$temporary/cz-fixture/checksums.txt"
   if install_chezmoi_fallback >/dev/null 2>&1; then
     printf 'Fallback installer accepted mismatched checksum\n' >&2
