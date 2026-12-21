@@ -164,6 +164,17 @@ grep -Fq 'Injected failure before section-detect' <<<"$failure_output"
 assert_no_lock_ipc "$failure_state"
 failed_run_id="$(<"$failure_state/runs/latest")"
 [[ -f "$failure_state/runs/$failed_run_id/plan.json" ]]
+versions="$failure_state/runs/$failed_run_id/versions.json"
+cp "$versions" "$versions.original"
+printf ' ' >>"$versions"
+if damaged_output="$(PATH="$lifecycle_path" HOME="$failure_home" DOTFILES_STATE_DIR="$failure_state" \
+  DOTFILES_LOG=0 "$INSTALL" --resume="$failed_run_id" --yes 2>&1)"; then
+  printf 'resume accepted a modified version plan\n' >&2
+  exit 1
+fi
+grep -Fq 'version plan does not match the run' <<<"$damaged_output"
+[[ ! -f "$failure_state/runs/$failed_run_id/checkpoints/section-detect.done" ]]
+mv "$versions.original" "$versions"
 
 set +e
 recovery_output="$(
@@ -185,7 +196,7 @@ set -e
 }
 grep -Fq 'Bootstrap Complete' <<<"$recovery_output"
 grep -Fq 'apply already completed' <<<"$recovery_output"
-[[ "$(find "$failure_state/runs/$failed_run_id/attempts" -name '*.json' | wc -l)" -eq 2 ]]
+[[ "$(find "$failure_state/runs/$failed_run_id/attempts" -name '*.json' | wc -l)" -eq 3 ]]
 jq -e '.status == "success"' "$failure_state/runs/$failed_run_id/summary.json" >/dev/null
 assert_no_lock_ipc "$failure_state"
 
@@ -196,7 +207,7 @@ if changed_output="$(PATH="$lifecycle_path" HOME="$failure_home" DOTFILES_STATE_
   exit 1
 fi
 grep -Fq 'Resume inputs changed' <<<"$changed_output"
-[[ "$(find "$failure_state/runs/$failed_run_id/attempts" -name '*.json' | wc -l)" -eq 3 ]]
+[[ "$(find "$failure_state/runs/$failed_run_id/attempts" -name '*.json' | wc -l)" -eq 4 ]]
 
 # A completed doctor checkpoint must not suppress fresh health validation.
 cp "$DOTFILES_DIR/scripts/backup.sh" "$lifecycle_source/scripts/backup.sh"

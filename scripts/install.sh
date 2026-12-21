@@ -940,8 +940,8 @@ else
     fi
     sed -u -E \
       -e "$ansi_expr" \
-      -e 's/((token|password|secret|api[_-]?key)[[:space:]]*[=:][[:space:]]*)[^[:space:]]+/\1[REDACTED]/Ig' \
-      -e 's/((authorization)[[:space:]]*[=:][[:space:]]*(bearer[[:space:]]+)?)[^[:space:]]+/\1[REDACTED]/Ig' \
+      -e 's/((token|password|secret|api[_-]?key)["\x27]?[[:space:]]*[=:][[:space:]]*)("[^"]*"|\x27[^\x27]*\x27|[^[:space:]]+)/\1[REDACTED]/Ig' \
+      -e 's/((authorization)["\x27]?[[:space:]]*[=:][[:space:]]*["\x27]?((bearer|basic)[[:space:]]+)?)[^[:space:]]+/\1[REDACTED]/Ig' \
       -e 's/(bearer[[:space:]]+)[^[:space:]]+/\1[REDACTED]/Ig'
   }
 fi
@@ -996,18 +996,37 @@ json_escape() {
   value=${value//$'\t'/\\t}
   value=${value//$'\v'/\\u000b}
   value=${value//$'\a'/\\u0007}
+  if [[ "$value" == *[[:cntrl:]]* ]]; then
+    local index byte encoded
+    for ((index = 1; index < 32; index++)); do
+      printf -v byte '\\%03o' "$index"
+      printf -v byte '%b' "$byte"
+      printf -v encoded '\\u%04x' "$index"
+      value=${value//"$byte"/"$encoded"}
+    done
+  fi
   printf '%s' "$value"
+}
+
+event_field() {
+  local value="$1"
+  case "${value,,}" in
+    *token* | *password* | *secret* | *api*key* | *authorization* | *bearer* | *$'\033'*)
+      value="$(redact_sensitive_output --strip-ansi <<<"$value")" || return 1
+      ;;
+  esac
+  json_escape "$value"
 }
 
 write_event() {
   local level="$1"
   shift
   printf '{"time":"%s","run_id":"%s","section":"%s","level":"%s","message":"%s"}\n' \
-    "$(json_escape "$(date -u '+%Y-%m-%dT%H:%M:%SZ')")" \
-    "$(json_escape "$DOTFILES_RUN_ID")" \
-    "$(json_escape "$CURRENT_STAGE")" \
-    "$(json_escape "$level")" \
-    "$(json_escape "$*")" >>"$EVENT_LOG"
+    "$(event_field "$(date -u '+%Y-%m-%dT%H:%M:%SZ')")" \
+    "$(event_field "$DOTFILES_RUN_ID")" \
+    "$(event_field "$CURRENT_STAGE")" \
+    "$(event_field "$level")" \
+    "$(event_field "$*")" >>"$EVENT_LOG"
 }
 
 on_error() {
@@ -1475,7 +1494,7 @@ stage_preflight() {
   [[ -z "$RESUME_REQUEST" ]] || args+=(--resume)
   /usr/bin/python3 "$CHEZMOI_SOURCE/scripts/install-policy.py" preflight \
     --source "$CHEZMOI_SOURCE" --sections "$selected" \
-    --plan "$DOTFILES_VERSION_PLAN" "${args[@]}"
+    --plan "$DOTFILES_VERSION_PLAN" --run-plan "$RUN_DIR/plan.json" "${args[@]}"
   if [[ ",$selected," == *,languages,* ]]; then
     DOTFILES_SOURCE_DIR="$CHEZMOI_SOURCE" bash "$CHEZMOI_SOURCE/scripts/python-installer.sh" --check
   fi
@@ -1544,7 +1563,7 @@ if [[ "$RUN_DOCTOR" == true ]]; then
 fi
 
 run_stage update-report /usr/bin/python3 "$CHEZMOI_SOURCE/scripts/install-policy.py" report \
-  --plan "$DOTFILES_VERSION_PLAN"
+  --plan "$DOTFILES_VERSION_PLAN" --run-plan "$RUN_DIR/plan.json"
 
 write_run_summary success
 if [[ -z "$ONLY_SECTION" ]]; then

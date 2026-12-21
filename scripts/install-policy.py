@@ -557,6 +557,35 @@ def validate_plan_decisions(plan):
     return validated
 
 
+def validate_resolved(plan):
+    count = validate_plan_decisions(plan)
+    if "sections" not in plan:
+        return count  # Decision-only fixtures and pre-bootstrap legacy consumers.
+    if plan.get("schema") != 1 or plan.get("source") != str(ROOT):
+        raise ValueError("Version plan inputs changed")
+    expected = {entry["id"]: entry for entry in selected(ROOT, plan["sections"])}
+    if set(plan["tools"]) != set(expected):
+        raise ValueError("Version plan tools differ from selected sections")
+    metadata = load_metadata(ROOT / "packages.meta.yaml")
+    for ident, entry in plan["tools"].items():
+        group, key = ident.split(".")
+        if (entry.get("id") != ident or entry.get("requested") != expected[ident]["requested"]
+                or entry.get("commands") != expected[ident]["commands"] or not entry.get("target")):
+            raise ValueError(f"{ident}: invalid version plan entry")
+        if entry["decision"] != backend_decision(entry, metadata.get(group, {}).get(key, {})):
+            raise ValueError(f"{ident}: decision differs from backend or integrity policy")
+    return count
+
+
+def read_resolved(path, run=None):
+    if path.is_symlink() or not path.is_file() or path.parent.resolve() != path.parent.absolute():
+        raise ValueError("Missing or redirected version plan")
+    payload = path.read_bytes()
+    if run is not None and run.get("versions_sha256") != hashlib.sha256(payload).hexdigest():
+        raise ValueError("Resolved version plan does not match the run. Start a new installation run")
+    return json.loads(payload)
+
+
 def recommendations(root):
     """Global stable advisories, including versions outside automatic compatibility lines."""
     packages, metadata = load_repository(root)
@@ -694,15 +723,26 @@ def atomic_json(path, data):
         raise ValueError("Refusing redirected version-plan path")
     fd, temporary = tempfile.mkstemp(dir=path.parent)
     try:
-        with os.fdopen(fd, "w") as stream:
-            json.dump(data, stream, indent=2)
-            stream.write("\n")
+        with os.fdopen(fd, "wb") as stream:
+            payload = (json.dumps(data, indent=2) + "\n").encode()
+            stream.write(payload)
         os.replace(temporary, path)
+        return hashlib.sha256(payload).hexdigest()
     finally:
         Path(temporary).unlink(missing_ok=True)
 
 
+def redact(message):
+    # Match scripts/lib/redact.sh for the event and manager logs.
+    message = re.sub(r"\x1b\[[0-9;]*[a-zA-Z]", "", message)
+    return re.sub(
+        r"""(?i)((?:token|password|secret|api[_-]?key)["']?\s*[=:]\s*|"""
+        r"""authorization["']?\s*[=:]\s*["']?(?:(?:bearer|basic)\s+)?|bearer\s+)"""
+        r"""(?:"[^"]*"|'[^']*'|\S+)""", r"\1[REDACTED]", message)
+
+
 def say(level, message, section="preflight", quiet=False):
+    message = redact(message)
     color = os.environ.get("DOTFILES_COLOR_ACTIVE") == "true" or (
         sys.stdout.isatty() and os.environ.get("TERM") != "dumb")
     color = color and not os.environ.get("NO_COLOR") and os.environ.get("DOTFILES_COLOR") != "never"
@@ -721,7 +761,7 @@ def say(level, message, section="preflight", quiet=False):
                  "run_id": os.environ.get("DOTFILES_RUN_ID", "unknown"),
                  "section": section, "level": level.lower(), "message": message}
         with open(event_log, "a") as stream:
-            stream.write(json.dumps(event) + "\n")
+            stream.write(json.dumps({key: redact(value) for key, value in event.items()}) + "\n")
 
 
 def report(entries):
@@ -757,7 +797,7 @@ def report(entries):
         say(summary_level, f"Freshness advisories: {sum(level == 'HIGH' for level, _ in warnings)} high, {sum(level == 'LOW' for level, _ in warnings)} low, {sum(level == 'WARN' for level, _ in warnings)} unknown; details retained in text/event logs", section="update-report")
     if not warnings:
         say("INFO", "Checked update targets are current; active PATH and managed requests are reported separately", section="update-report")
-    return [{"severity": level.lower(), "message": message} for level, message in warnings]
+    return [{"severity": level.lower(), "message": redact(message)} for level, message in warnings]
 
 
 def main():
@@ -767,6 +807,7 @@ def main():
     parser.add_argument("--source", type=Path, default=ROOT)
     parser.add_argument("--sections", default="core,languages,cloud,ai")
     parser.add_argument("--plan", type=Path)
+    parser.add_argument("--run-plan", type=Path)
     parser.add_argument("--resume", action="store_true")
     parser.add_argument("--reviewed-baseline", action="store_true")
     parser.add_argument("--json", action="store_true")
@@ -780,9 +821,15 @@ def main():
     args = parser.parse_args()
     ROOT = args.source.resolve()
     software.ROOT = ROOT
+    run = None
+    if args.run_plan:
+        if args.run_plan.is_symlink():
+            raise ValueError("Redirected run plan")
+        run = json.loads(args.run_plan.read_text())
+        if run.get("schema") != 2 or run.get("source") != str(ROOT):
+            raise ValueError("Invalid run plan")
     if args.command == "validate-plan":
-        data = json.loads(args.plan.read_text())
-        print(validate_plan_decisions(data))
+        print(validate_resolved(read_resolved(args.plan, run)))
         return
     if args.command == "decision":
         data = json.loads(args.plan.read_text())
@@ -816,7 +863,7 @@ def main():
         print(data["tools"].get(args.tool, {}).get(args.field, ""))
         return
     if args.command == "report":
-        data = json.loads(args.plan.read_text())
+        data = read_resolved(args.plan, run)
         with runtime_probe_path(Path.home()):
             warnings = report(data["tools"].values())
         atomic_json(args.plan.with_name("update-warnings.json"), warnings)
@@ -825,18 +872,23 @@ def main():
     checks = host_checks(Path.home(), sections)
     if args.reviewed_baseline:
         checks.append(("WARN", "Reviewed-baseline mode: discovery disabled; freshness unknown; exact repository pins and mandatory integrity checks remain in force"))
-    if args.resume and args.plan and not args.plan.is_file() and not (args.plan.parent / "checkpoints/preflight.done").exists():
+    if run is not None and (run["sections"] != args.sections or (not args.resume and "versions_sha256" in run)):
+        raise ValueError("Cannot replace the run's resolved versions")
+    if (args.resume and args.plan and not args.plan.exists() and not args.plan.is_symlink()
+            and "versions_sha256" not in (run or {})
+            and not (args.plan.parent / "checkpoints/preflight.done").exists()):
         # A failure before preflight produced a plan may resolve for the first
         # time. A previously completed stage must never silently re-resolve.
         args.resume = False
     if args.resume:
         if not args.plan or not args.plan.is_file():
             raise ValueError("Resume has no resolved version plan; start a new installation run")
-        data = json.loads(args.plan.read_text())
+        data = read_resolved(args.plan, run)
         if data.get("schema") != 1 or data.get("sections") != sections or data.get("source") != str(ROOT):
             raise ValueError("Version plan inputs changed; start a new installation run")
         if data.get("reviewed_baseline", False) != args.reviewed_baseline:
             raise ValueError("Version plan discovery mode changed; start a new installation run")
+        validate_resolved(data)
     else:
         metadata = load_metadata(ROOT / "packages.meta.yaml")
         entries = selected(ROOT, sections)
@@ -873,7 +925,14 @@ def main():
     if any(level == "FAIL" for level, _ in checks):
         raise SystemExit(1)
     if args.plan and not args.resume:
-        atomic_json(args.plan, data)
+        validate_resolved(data)
+        digest = atomic_json(args.plan, data)
+        if run is not None:
+            # Bind the exact bytes produced here, before any downstream preflight
+            # or checkpoint. An interrupted publication must fail closed on resume.
+            run["versions_sha256"] = digest
+            atomic_json(args.run_plan, run)
+            read_resolved(args.plan, run)
 
 
 if __name__ == "__main__":
