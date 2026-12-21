@@ -20,10 +20,17 @@ cp "$DOTFILES_DIR/scripts/chezmoi-network.sh" "$DOTFILES_SOURCE_DIR/scripts/chez
 cp "$DOTFILES_DIR/scripts/reconcile-packages.sh" "$DOTFILES_SOURCE_DIR/scripts/reconcile-packages.sh"
 
 mock="$TMP_ROOT/mock-run-section"
-printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$1" >> "$MOCK_CALLS"\n' >"$mock"
+cat >"$mock" <<'MOCK'
+#!/usr/bin/env bash
+set -eu
+printf '%s\n' "$1" >>"$MOCK_CALLS"
+/usr/bin/python3 "$DOTFILES_SOURCE_DIR/scripts/section-state.py" --source "$DOTFILES_SOURCE_DIR" --state "$DOTFILES_STATE_DIR" record "$1"
+MOCK
 chmod +x "$mock"
 export MOCK_CALLS="$TMP_ROOT/calls"
 export DOTFILES_RUN_SECTION="$mock"
+preview="$("$DOTFILES_SOURCE_DIR/scripts/reconcile-packages.sh" --dry-run --explain --sections languages)"
+[[ "$preview" == *'no accepted fingerprint'* && ! -e "$DOTFILES_STATE_DIR" && ! -e "$MOCK_CALLS" ]]
 mkdir -p "$DOTFILES_STATE_DIR"
 printf 'languages,cloud,system,desktop\n' >"$DOTFILES_STATE_DIR/selected-sections"
 
@@ -69,6 +76,12 @@ sed -i '/^languages:/a\  bootstrap_probe: changed' "$DOTFILES_SOURCE_DIR/package
 [[ ! -s "$MOCK_CALLS" ]]
 before_failure="$(<"$DOTFILES_STATE_DIR/package-sections/languages.sha256")"
 sed -i '/^languages:/a\  failure_probe: changed' "$DOTFILES_SOURCE_DIR/packages.yaml"
+preview="$("$DOTFILES_SOURCE_DIR/scripts/reconcile-packages.sh" --dry-run --explain --sections languages)"
+[[ "$preview" == *'packages.yaml languages'* && ! -s "$MOCK_CALLS" ]]
+# A runner reporting success without accepting changed inputs cannot update the baseline.
+printf '#!/usr/bin/env bash\nexit 0\n' >"$mock"
+if "$DOTFILES_SOURCE_DIR/scripts/reconcile-packages.sh" >/dev/null 2>&1; then exit 1; fi
+[[ "$(<"$DOTFILES_STATE_DIR/package-sections/languages.sha256")" == "$before_failure" ]]
 printf '#!/usr/bin/env bash\nexit 37\n' >"$mock"
 if "$DOTFILES_SOURCE_DIR/scripts/reconcile-packages.sh" >/dev/null; then
   printf 'reconcile ignored a section failure\n' >&2

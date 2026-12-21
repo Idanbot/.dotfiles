@@ -45,6 +45,12 @@ class KeyTests(unittest.TestCase):
                         original, POLICY.cache_key(root, "Linux-X64", date)
                     )
                     path.write_text(previous)
+            for name in ("scripts/lib/versions.sh", "scripts/dotfiles/metadata.py"):
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("changed")
+                self.assertNotEqual(original, POLICY.cache_key(root, "Linux-X64", date))
+                path.unlink()
             (root / "README.md").write_text("unrelated edit")
             self.assertEqual(original, POLICY.cache_key(root, "Linux-X64", date))
             (root / POLICY.VALIDATOR_INPUTS[0]).unlink()

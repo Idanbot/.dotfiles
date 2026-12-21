@@ -230,6 +230,7 @@ set -e
   exit 1
 }
 doctor_run="$(<"$failure_state/runs/latest")"
+[[ ! -e "$failure_state/package-sections/detect.sha256" ]]
 backup_id="$(<"$failure_state/runs/$doctor_run/backup-id")"
 [[ -n "$backup_id" && -f "$failure_state/runs/$doctor_run/checkpoints/doctor.done" ]]
 PATH="$lifecycle_path" HOME="$failure_home" DOTFILES_STATE_DIR="$failure_state" DOTFILES_LOG=0 \
@@ -238,9 +239,22 @@ PATH="$lifecycle_path" HOME="$failure_home" DOTFILES_STATE_DIR="$failure_state" 
   exit 1
 }
 [[ "$(wc -l <"$failure_home/doctor-calls")" -eq 2 ]]
+[[ -s "$failure_state/package-sections/detect.sha256" ]]
 jq -e --arg backup "$backup_id" '.status == "success" and .backup_id == $backup' \
   "$failure_state/runs/$doctor_run/summary.json" >/dev/null
 [[ "$(find "$failure_state/runs/$doctor_run/attempts" -name '*.json' | wc -l)" -eq 2 ]]
+
+# Drift during an otherwise accepted run must not publish a new baseline.
+baseline="$failure_state/package-sections/detect.sha256"
+before="$(stat -c %i "$baseline")"
+printf '# changed during run\n' >>"$lifecycle_source/scripts/environment.sh"
+if /usr/bin/python3 "$lifecycle_source/scripts/section-state.py" --source "$lifecycle_source" \
+  --state "$failure_state" --run-dir "$failure_state/runs/$doctor_run" accept >"$failure_home/stale" 2>&1; then
+  printf 'accepted an altered source checkout\n' >&2
+  exit 1
+fi
+grep -Fq 'Source changed' "$failure_home/stale"
+[[ "$(stat -c %i "$baseline")" == "$before" ]]
 
 # Early failures before plan.json resume cleanly without duplicate plan preparation.
 early_home="$TEST_HOME/early-home"

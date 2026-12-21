@@ -14,6 +14,8 @@ VALIDATOR_INPUTS = (
     "packages.yaml",
     "packages.meta.yaml",
     "scripts/install-chezmoi.sh",
+    "scripts/environment.sh",
+    "scripts/lib.sh",
     "scripts/ci/prepare-validators.sh",
     "scripts/ci/validator-image.sh",
     "scripts/ci/cache-policy.py",
@@ -25,7 +27,11 @@ def cache_key(root, platform, today):
         raise ValueError("Invalid cache platform")
     period = today.strftime("%G-W%V")
     digest = hashlib.sha256()
-    for relative in VALIDATOR_INPUTS:
+    inputs = set(VALIDATOR_INPUTS)
+    for folder in ("scripts/lib", "scripts/dotfiles"):
+        inputs.update(str(path.relative_to(root)) for path in (root / folder).rglob("*")
+                      if path.is_file() and "__pycache__" not in path.parts)
+    for relative in sorted(inputs):
         payload = (root / relative).read_bytes()
         digest.update(relative.encode() + b"\0" + payload + b"\0")
     return f"validators-v1-{platform}-{period}-{digest.hexdigest()}", period

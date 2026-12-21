@@ -45,9 +45,6 @@ HOME="$TMP_ROOT/home" \
   "$DOTFILES_DIR/dot_local/bin/executable_dot" doctor --help |
   grep -Fq -- '--strict'
 
-grep -Fq "sed '\\|^[[:space:]]*run[[:space:]]\\+-b.*tpm/tpm|d'" \
-  "$DOTFILES_DIR/scripts/doctor.sh"
-
 json_output="$(
   HOME="$TMP_ROOT/home" \
     DOTFILES_SOURCE_DIR="$TMP_ROOT/source" \
@@ -368,6 +365,41 @@ assert any(
 ), (sys.argv[2], report)
 PY
 done
+
+# A live server using the old shared name must survive both probe outcomes.
+(
+  export TMUX_TMPDIR="$TMP_ROOT"
+  unset TMUX
+  tmux -L dotfiles-doctor -f /dev/null new-session -d -s sentinel 'sleep 60'
+  trap 'tmux -L dotfiles-doctor kill-server 2>/dev/null || true' EXIT
+  printf 'run-shell "touch %s"\n' "$TMP_ROOT/unwanted" >"$HOME/.tmux.conf"
+  doctor --sections tmux --json >"$TMP_ROOT/probe.json" || true
+  jq -e '.results[] | select(.name=="tmux-config" and (.detail | contains("accepted")))' "$TMP_ROOT/probe.json" >/dev/null
+  [[ ! -e "$TMP_ROOT/unwanted" ]]
+  printf 'not-a-valid-tmux-command\n' >"$HOME/.tmux.conf"
+  doctor --sections tmux --json >"$TMP_ROOT/probe.json" || true
+  jq -e '.results[] | select(.name=="tmux-config" and .state=="fail")' "$TMP_ROOT/probe.json" >/dev/null
+  tmux -L dotfiles-doctor has-session -t sentinel
+)
+(
+  source "$DOTFILES_SOURCE_DIR/scripts/lib.sh"
+  for tool in good edited missing legacy redirected; do
+    printf 'original\n' >"$HOME/$tool"
+    record_install "$tool" 1 test "$HOME/$tool"
+  done
+  record_install package 1 test "manager:fixture"
+  rm -f "$HOME/missing" "$(ownership_stamp "$HOME/legacy")"
+  printf 'changed\n' >"$HOME/edited"
+  mv "$(ownership_stamp "$HOME/redirected")" "$TMP_ROOT/stamp"
+  ln -s "$TMP_ROOT/stamp" "$(ownership_stamp "$HOME/redirected")"
+  before="$(managed_target_digest "$DOTFILES_STATE_DIR")"
+  if doctor --sections detect --json --ownership >"$TMP_ROOT/ownership.json"; then exit 1; fi
+  [[ "$(managed_target_digest "$DOTFILES_STATE_DIR")" == "$before" ]]
+  jq -e '[.results[].name | select(startswith("ownership-"))] | sort ==
+    ["ownership-missing","ownership-modified","ownership-unsafe","ownership-unverifiable","ownership-verified"]' \
+    "$TMP_ROOT/ownership.json" >/dev/null
+)
+rm -f "$DOTFILES_STATE_DIR/installed.tsv"
 
 # Missing $STATE_ROOT must remain absent (doctor.sh stays strictly read-only).
 missing_state_json="$(

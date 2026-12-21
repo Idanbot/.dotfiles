@@ -98,6 +98,8 @@ If namespaces are blocked (e.g., restricted WSL/containers) or a tool needs unmo
 
 `--with` starts from `base` and automatically resolves the `languages` dependency for `ai`, `tmux`, and `media`. `--sections` is exact expert mode without dependency expansion.
 
+Chezmoi uses bootstrap’s private permission mask (077) for apply, diff and verify even when called from a shell with a different umask.
+
 Explicit selectors take precedence over `machine.conf`, then the last installed sections, then first-run defaults. This applies to `dot sync` and the default `dot preflight`. Use `dot sync --print-plan` to preview locally without pulling. A real sync holds the bootstrap lock across the fast-forward and installation. Doctor and reconcile inspect the installed selection even if a new profile is pending.
 
 Standard `cat` and `ls` are never shadowed by aliases. When `kubecolor` is installed, interactive Bash/Zsh alias `kubectl` to `kubecolor` while keeping completions and leaving scripts on plain `kubectl` (`DOTFILES_DISABLE_KUBECOLOR=1` disables the interactive alias).
@@ -195,7 +197,7 @@ scripts/reconcile-packages.sh --dry-run
 
 - **Backups & restore**: New snapshots bind the manifest digest and row count to the backup ID. Verification checks every saved payload and rejects extras. Legacy backups warn because missing rows for absent paths and directories are undetectable. These local checks detect corruption, and assume trusted private state. Snapshots stay hidden until verified and atomically published (failed copies never replace `latest`). Restore preflights every checksum, ancestor symlink, and file type before writing; removes formerly absent files and empty formerly absent directories (preserving files added later); and clears regular `.zshrc` bytecode caches (preserving symlinked caches with a warning).
 - **Resume**: The first successful resolution stores a SHA-256 digest of `versions.json` in `plan.json`. Resume rejects changed or missing resolutions and checks exact tool membership and backend decisions before replay. Only failures before resolution can retry discovery. Resume validates the source fingerprint (ignoring validator caches, failing on unreadable files) and options; changed inputs require a new bootstrap. Re-runs `doctor`, keeps per-attempt summaries under `runs/<id>/attempts/`, and retains the apply backup ID.
-- **Reconciliation**: Uses `scripts/sections.json` and canonical section fingerprints (manifest values, checksums, scripts), respecting saved selection (`--sections` overrides explicitly).
+- **Reconciliation** records accepted fingerprints only after doctor and the update report succeed and the checkout still matches the run plan. A run with `--no-doctor` leaves the last accepted baseline intact. Use `dot reconcile --dry-run --explain` to see changed input names without writing state. Reconciliation uses `scripts/sections.json` and canonical section fingerprints (manifest values, checksums, scripts), respecting saved selection (`--sections` overrides explicitly).
 - **Locking**: Stateful bootstrap, backup, restore, and reconcile serialize via `~/.local/state/dotfiles/bootstrap.lock`. Fails fast by default; pass `--lock-timeout <seconds>` or `DOTFILES_LOCK_TIMEOUT` to wait. Logging children never hold the lock open.
 - **Staged binary & manager rollback**: Binary/runtime/link publication smoke-tests candidates before switching and restores prior payloads/stamps/ledger entries on failure (or retains a private `records`/`previous`/`stamp` recovery dir). `npm` and `uv` updates lock and roll back per package + bindings + receipts (`uninstall` dry-runs verify identical ownership checks; legacy version-only Python receipts require manual review).
 
@@ -209,10 +211,12 @@ dot logs
 dot logs <run-id>
 dot doctor [--sections S | --all | --quick | --json | --strict]
 dot doctor --readiness [--json] [--verify-access]
+dot doctor --ownership [--json]
 ./scripts/doctor.sh --acceptance --sections core,zsh,terminal --json
 ```
 
 - `dot doctor` verifies commands, config, shims, source integrity, permissions, and ledger records (shell syntax is checked even in `--quick`; `--strict` turns warnings into failures). Diagnostics distinguish managed `uv` Python / pinned `uvx` `tmuxp` from `PATH` binaries, read MCP metadata without starting servers, validate OMP plugin trees only for owned installs, and cache VS Code inventories for 5 minutes (`DOTFILES_REFRESH_VSCODE=1` forces refresh).
+- `dot doctor --ownership` rehashes ledger targets, including directories. Missing and changed targets fail. Older installations without valid stamps warn and need manual review. Package manager receipts are skipped. The check never repairs targets or stamps. The tmux check uses a private socket and parses configuration without running plugins.
 - `dot doctor --readiness` emits an offline capability checklist without reading credential contents or running providers; `--verify-access` opts into bounded read-only provider probes (GitHub/AWS/GCP/Azure/K8s; discards raw CLI output, returns 0 for pending optional auth). Default installation `doctor` does not probe GitHub auth.
 
 ## Daily Workflow
