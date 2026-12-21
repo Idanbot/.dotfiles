@@ -14,6 +14,10 @@
 {{-   end -}}
 {{- end -}}
 
+# Keep apply, diff and verify consistent with bootstrap's private permissions
+# even when a later shell uses a more permissive umask.
+umask: 0o077
+
 data:
   name: {{ $name | quote }}
   email: {{ $email | quote }}

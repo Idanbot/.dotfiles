@@ -189,13 +189,27 @@ class ConvergenceTests(unittest.TestCase):
         source = self.home.parent / "source"
         source.mkdir()
         (source / "dot_probe").write_text("managed CLI fixture\n")
-        env = {**os.environ, "HOME": str(self.home)}
+        env = {**os.environ, "HOME": str(self.home), "XDG_CONFIG_HOME": str(self.home / ".config")}
+        shutil.copyfile(ROOT / ".chezmoi.yaml.tmpl", source / ".chezmoi.yaml.tmpl")
+        subprocess.run(
+            ["chezmoi", "init", "--no-tty", f"--source={source}",
+             "--promptString=Full name=Fixture", "--promptString=Git email=fixture@example.invalid",
+             "--promptString=tmux-sessionizer search dirs (space-separated)=~/Code"],
+            env=env, check=True, capture_output=True, umask=0o077,
+        )
         subprocess.run(
             ["chezmoi", f"--source={source}", "--exclude=scripts", "apply"],
+            umask=0o022,
             env=env,
             check=True,
             capture_output=True,
         )
+        probe = self.home / ".probe"
+        self.assertEqual(0o600, probe.stat().st_mode & 0o777)
+        probe.chmod(0o644)
+        self.assertTrue(subprocess.check_output(
+            ["chezmoi", f"--source={source}", "diff"], env=env, umask=0o022))
+        probe.chmod(0o600)
         outputs = [self.home.parent / f"pass-{number}.json" for number in (1, 2)]
         for output in outputs:
             subprocess.run(

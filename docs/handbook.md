@@ -98,6 +98,8 @@ If namespaces are blocked (e.g., restricted WSL/containers) or a tool needs unmo
 
 `--with` starts from `base` and automatically resolves the `languages` dependency for `ai`, `tmux`, and `media`. `--sections` is exact expert mode without dependency expansion.
 
+Chezmoi uses bootstrap’s private permission mask (077) for apply, diff and verify even when called from a shell with a different umask.
+
 Explicit selectors take precedence over `machine.conf`, then the last installed sections, then first-run defaults. This applies to `dot sync` and the default `dot preflight`. Use `dot sync --print-plan` to preview locally without pulling. A real sync holds the bootstrap lock across the fast-forward and installation. Doctor and reconcile inspect the installed selection even if a new profile is pending.
 
 Standard `cat` and `ls` are never shadowed by aliases. When `kubecolor` is installed, interactive Bash/Zsh alias `kubectl` to `kubecolor` while keeping completions and leaving scripts on plain `kubectl` (`DOTFILES_DISABLE_KUBECOLOR=1` disables the interactive alias).
