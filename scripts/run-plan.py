@@ -7,6 +7,7 @@ import os
 import platform
 from pathlib import Path
 import tempfile
+import subprocess
 
 
 def source_digest(root):
@@ -85,6 +86,9 @@ def main():
                 raise ValueError("Resume inputs changed (" + ", ".join(changed) +
                                  "). Start a new bootstrap run to re-plan and review conflicts; no checkpoint was replayed.")
             return
+    if args.profile == "omarchy":
+        from dotfiles.omarchy import resolve
+        data["pacman"] = resolve()
     descriptor, temporary = tempfile.mkstemp(dir=args.run_dir)
     try:
         with os.fdopen(descriptor, "w") as stream:
@@ -98,5 +102,5 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (ValueError, OSError, KeyError) as error:
+    except (ValueError, OSError, KeyError, subprocess.SubprocessError) as error:
         raise SystemExit(str(error)) from error

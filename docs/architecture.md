@@ -2,9 +2,10 @@
 
 ## Purpose
 
-This repository backs up and deploys one personal Ubuntu development
-environment. The Ubuntu installer targets 24.04 and 26.04 on native Linux
-and WSL2. Termux has a separate config-only SSH entry point. Reliability,
+This repository backs up and deploys a personal development environment.
+The Ubuntu installer targets 24.04 and 26.04 on native Linux and WSL2.
+An explicit Omarchy profile adds workstation CLI tools on x86_64 Arch.
+Termux has a separate config-only SSH entry point. Reliability,
 repeatability, and understandable failure handling take precedence over
 supporting more platforms.
 
@@ -16,12 +17,19 @@ supporting more platforms.
 | `scripts/install.sh` | Selection, order, logs, checkpoints, backup, rollback, acceptance | Secret recovery or interactive tool login |
 | Section scripts | Installing one capability and recording ownership | Selecting profiles or applying config |
 | `scripts/lib.sh` | Stable interface loading cohesive modules under `scripts/lib/` | Workflow policy |
-| `scripts/dotfiles/` | Validated manifests and shared release/compatibility policy | Installation side effects |
+| `scripts/dotfiles/` | Validated manifests, shared release policy and the scoped Omarchy pacman adapter | Stage sequencing |
 | `scripts/environment.sh` | Native/WSL, Ubuntu release, architecture, color capability | Tool installation |
 | `scripts/doctor.sh` | Verifying the selected postcondition | Repairing failures |
 | `dot` | Daily lifecycle commands | Hidden background synchronization |
 
-There is one installation orchestrator. Chezmoi scripts are rendered and run
+There is one installation orchestrator. The [Omarchy profile](adr/0010-omarchy.md)
+uses the same state lock, run plan, stage runner, backup, ledger and summary.
+Its package mappings live under `omarchy` in the section registry. The installer
+uses `scripts/omarchy.sh` and `scripts/dotfiles/omarchy.py` for native pacman
+planning, installation and verification. Only allowlisted standalone Chezmoi
+source files can be published on that path.
+
+On Ubuntu, Chezmoi scripts are rendered and run
 explicitly with `chezmoi execute-template`; `chezmoi apply` excludes scripts.
 This prevents duplicate or opaque execution paths.
 

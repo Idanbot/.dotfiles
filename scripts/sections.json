@@ -5,6 +5,7 @@
     "shared_inputs": ["scripts/lib.sh", "scripts/environment.sh", "scripts/lib/*.sh"]
   },
   "core": {
+    "omarchy": {"cmp": "core/diffutils", "git": "extra/git", "curl": "core/curl", "gh": "extra/github-cli", "jq": "extra/jq", "zoxide": "extra/zoxide", "direnv": "extra/direnv", "delta": "extra/git-delta", "hyperfine": "extra/hyperfine", "duf": "extra/duf"},
     "order": 10, "description": "core apt packages", "dependencies": [],
     "script": ".chezmoiscripts/run_once_before_01-install-core-packages.sh.tmpl",
     "manifest": ["core.github_cli", "core.bubblewrap", "core.jq", "core.yq", "core.zoxide", "core.direnv", "core.git-delta", "core.hyperfine", "core.duf"],
@@ -17,6 +18,7 @@
     "shared_inputs": ["scripts/lib.sh", "scripts/environment.sh", "scripts/lib/*.sh", "scripts/hashicorp-keyrings.py"]
   },
   "terminal": {
+    "omarchy": {"fzf": "extra/fzf", "fd": "extra/fd", "rg": "extra/ripgrep", "bat": "extra/bat", "eza": "extra/eza", "btop": "extra/btop", "lazygit": "extra/lazygit", "less": "core/less"},
     "order": 30, "description": "terminal CLI tools", "dependencies": [],
     "script": ".chezmoiscripts/run_once_before_03-install-terminal-tools.sh.tmpl", "manifest": ["core"],
     "exclude": ["core.github_cli", "core.bubblewrap", "core.jq", "core.yq", "core.zoxide", "core.direnv", "core.git-delta", "core.hyperfine", "core.duf"],
@@ -42,12 +44,14 @@
     "shared_inputs": ["scripts/lib.sh", "scripts/environment.sh", "scripts/lib/*.sh", "scripts/dotfiles/__init__.py", "scripts/dotfiles/metadata.py", "scripts/dotfiles/platforms.py", "scripts/dotfiles/releases.py", "scripts/dotfiles/replacements.py", "scripts/install-policy.py", "scripts/catalog.py", "scripts/hashicorp-keyrings.py", "scripts/keys/aws-cli.asc"]
   },
   "tmux": {
+    "omarchy": {"tmux": "extra/tmux"},
     "order": 60, "description": "tmux and tmuxp", "dependencies": ["languages"],
     "script": ".chezmoiscripts/run_once_06-install-tmux-ecosystem.sh.tmpl", "manifest": ["terminal.tmux", "terminal.tmuxp"], "externals": [".tmux/plugins"],
     "commands": ["tmux", "dot-workspace", "dot-agent-launch"],
     "shared_inputs": ["scripts/lib.sh", "scripts/environment.sh", "scripts/lib/*.sh", "scripts/dotfiles/__init__.py", "scripts/dotfiles/metadata.py", "scripts/dotfiles/platforms.py", "scripts/dotfiles/releases.py", "scripts/dotfiles/replacements.py", "scripts/install-policy.py", "scripts/catalog.py", "scripts/hashicorp-keyrings.py"]
   },
   "neovim": {
+    "omarchy": {"nvim": "extra/neovim"},
     "order": 70, "description": "Neovim", "dependencies": [],
     "script": ".chezmoiscripts/run_once_07-install-neovim.sh.tmpl", "manifest": ["editor"], "commands": ["nvim"],
     "shared_inputs": ["scripts/lib.sh", "scripts/environment.sh", "scripts/lib/*.sh", "scripts/dotfiles/__init__.py", "scripts/dotfiles/metadata.py", "scripts/dotfiles/platforms.py", "scripts/dotfiles/releases.py", "scripts/dotfiles/replacements.py", "scripts/install-policy.py", "scripts/catalog.py"]

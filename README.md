@@ -4,7 +4,7 @@
 [![CVE Audit](https://github.com/Idanbot/.dotfiles/actions/workflows/vulnerability-audit.yml/badge.svg)](https://github.com/Idanbot/.dotfiles/actions/workflows/vulnerability-audit.yml)
 [![Version Audit](https://github.com/Idanbot/.dotfiles/actions/workflows/version-audit.yml/badge.svg)](https://github.com/Idanbot/.dotfiles/actions/workflows/version-audit.yml)
 
-Repeatable, observable development-environment bootstrap for **Ubuntu 24.04 & 26.04 LTS** (`amd64`/`arm64`, native Linux or WSL2), plus a config-only SSH profile for **Android Termux**.
+Repeatable, observable development-environment bootstrap for **Ubuntu 24.04 & 26.04 LTS** (`amd64`/`arm64`, native Linux or WSL2), with a [native Omarchy workstation profile](#omarchy) and a config-only SSH profile for **Android Termux**.
 [Chezmoi](https://www.chezmoi.io/) renders configuration; a single orchestrator (`scripts/install.sh`) manages tool installs, integrity verification, backups, logging, and post-install acceptance.
 
 ## At a Glance
@@ -17,7 +17,7 @@ Repeatable, observable development-environment bootstrap for **Ubuntu 24.04 & 26
 
 ## Quick Start
 
-Requires internet access and `sudo`. The installer detects Ubuntu 24.04 (Noble) or 26.04 (Resolute) from `/etc/os-release` and never upgrades the OS.
+On an existing Omarchy workstation, use the [local checkout instructions](#omarchy). For Ubuntu, the commands below require internet access and `sudo`. The installer detects Ubuntu 24.04 (Noble) or 26.04 (Resolute) from `/etc/os-release` and never upgrades the OS.
 
 ```bash
 # Interactive profile selector
@@ -47,6 +47,7 @@ Want to try it without touching your host? Run a [disposable two-pass Docker ins
 | `agent` | Developer setup plus AI coding CLIs |
 | `cloud` | Developer setup plus container and cloud CLIs |
 | `full` | All applicable sections for the detected Ubuntu release |
+| `omarchy` | [Native x86_64 Arch workstation](#omarchy) with pacman, CLI tools and three standalone helpers |
 | `termux` | [SSH aliases only](#termux) from a local checkout (no packages) |
 
 From a local checkout, preview or customize selection before installing (`--with` extends `base` and resolves dependencies automatically):
@@ -122,6 +123,20 @@ Machine-specific settings belong in ignored local overlays rather than editing d
 
 Interactive runs prompt on conflicts (skip, replace, reviewed merge, diff, or quit); `--yes` backs up and replaces managed files without taking over unowned software. See [Conflicts](docs/handbook.md#configuration-conflicts) and [Preserved State](docs/handbook.md#preserved-local-state).
 
+## Omarchy
+
+Use a local checkout as your normal user on an existing **x86_64 Omarchy** workstation. Complete the usual Omarchy update first if your package databases are stale.
+
+```bash
+git clone https://github.com/Idanbot/.dotfiles.git ~/.dotfiles
+cd ~/.dotfiles
+./scripts/install.sh --profile omarchy --print-plan
+./scripts/install.sh --profile omarchy
+./dot_local/bin/executable_dot doctor
+```
+
+The profile checks the proposed pacman transaction and installs missing command-line tools from signed Arch repositories. It preserves existing commands, Hyprland, Omarchy themes and keybindings, Bash, mise, Neovim configuration, SSH and credentials. It leaves your Chezmoi source alone. Keep the checkout for `dot sync`. See [scope, recovery and verification](docs/handbook.md#omarchy-workstation).
+
 ## Termux
 
 Deploy shared SSH aliases on native Android Termux (or an emulator) without running the Ubuntu bootstrap:
@@ -196,7 +211,7 @@ Exit the interactive shell to remove the container; logs and convergence reports
 | [Architecture](docs/architecture.md) | Ownership boundaries, bootstrap flow, state layout, and test tiers |
 | [Reliability](docs/reliability.md) | Invariants, failure injection, convergence, and rollback contracts |
 | [Security Model](docs/security-model.md) | Secret-free boundary, redaction, supply-chain controls, and incident response |
-| [Architecture Decisions](docs/adr/README.md) | Accepted ADRs (`0001`–`0009`) |
+| [Architecture Decisions](docs/adr/README.md) | Accepted ADRs (`0001`–`0010`) |
 | [Tool Inventory](docs/tool-inventory.md) | Generated table of sections, versions, sources, owners, and integrity policies |
 | [Keybindings](docs/keybindings.md) | Generated Zsh, tmux, Neovim, and Kitty shortcuts |
 | [Local Review](docs/local-review.md) | Offline diagnostics, software receipts, and typed setting capture |

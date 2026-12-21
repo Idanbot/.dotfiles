@@ -1,7 +1,8 @@
 # Repository Guide
 
 This repo bootstraps a personal Ubuntu 24.04/26.04 native/WSL development environment
-(plus a separate config-only Termux SSH entry point).
+plus an explicit [Omarchy workstation profile](docs/handbook.md#omarchy-workstation)
+and a separate config-only Termux SSH entry point.
 Preserve existing installations, local configuration, shell history and credentials.
 
 ## Engineering Rules
@@ -18,6 +19,7 @@ Preserve existing installations, local configuration, shell history and credenti
 ## Verification
 
 Use `./scripts/ci/docker-suite.sh static` and `./scripts/ci/docker-suite.sh behavior`.
+Use `./scripts/ci/omarchy.sh` for disposable live pacman coverage.
 Use the `upgrades` suite for updater changes and `release` for live verified assets.
 The live full-install harness is `./scripts/e2e-shell.sh --profile full --platform native --passes 2`.
 Register new tests in `tests/suites.json`; retain useful failure logs and bounded runtimes.

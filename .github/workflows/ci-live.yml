@@ -41,6 +41,22 @@ jobs:
           DOTFILES_CI_SKIP_BUILD: "true"
         run: ./scripts/ci/docker-suite.sh release
 
+  omarchy:
+    name: Omarchy CLI on Arch Linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify two passes and preservation with native pacman
+        run: ./scripts/ci/omarchy.sh
+
   base-e2e:
     name: base-e2e (${{ matrix.service }})
     runs-on: ubuntu-24.04
@@ -229,7 +245,7 @@ jobs:
   result:
     name: Live Acceptance Result
     if: always()
-    needs: [github-release-tools, base-e2e, recovery-e2e, extended-e2e, heavy-e2e, performance-history]
+    needs: [omarchy, github-release-tools, base-e2e, recovery-e2e, extended-e2e, heavy-e2e, performance-history]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -247,5 +263,5 @@ jobs:
           [[ "$HEAVY_REQUIRED" == true ]] || optional+=(heavy-e2e extended-e2e)
           [[ "$HEAVY_REQUIRED" == true && "$EVENT_NAME" != pull_request ]] || optional+=(performance-history)
           python3 scripts/ci/result.py \
-            --required github-release-tools base-e2e recovery-e2e extended-e2e heavy-e2e performance-history \
+            --required omarchy github-release-tools base-e2e recovery-e2e extended-e2e heavy-e2e performance-history \
             --optional "${optional[@]}"

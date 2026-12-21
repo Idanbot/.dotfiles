@@ -55,6 +55,9 @@ class GraphTests(unittest.TestCase):
                     )
 
                 self.assertEqual(run().returncode, 0)
+                states["omarchy"]["result"] = "skipped"
+                self.assertNotEqual(run().returncode, 0)
+                states["omarchy"]["result"] = "success"
                 required = "extended-e2e" if heavy else "base-e2e"
                 for invalid in ("failure", "cancelled", "skipped"):
                     states[required]["result"] = invalid
