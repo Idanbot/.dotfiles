@@ -590,6 +590,11 @@ write_report() {
     printf 'Generated: `%s`  \n' "$generated"
     printf 'Available updates: **%s**\n\n' "$count"
     if ((count > 0)); then
+      while IFS=$'\t' read -r id section key current latest integrity delta; do
+        if is_mutable_install_script "$section" "$key"; then
+          printf '> **Installer review required for `%s`**. Fresh installs requiring these changed bytes will stop at verification. Inspect the upstream change before updating the pin.\n\n' "$id"
+        fi
+      done <"$PLAN"
       printf '| Tool | Version | Integrity | Checksum / integrity delta |\n'
       printf '| --- | --- | --- | --- |\n'
       while IFS=$'\t' read -r id section key current latest integrity delta; do

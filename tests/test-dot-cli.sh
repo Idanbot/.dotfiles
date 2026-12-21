@@ -109,4 +109,36 @@ grep -Fq 'Machine profile set to base' <<<"$profile_set_out"
 [[ "$("$DOT_BIN" profile)" == "profile=base" ]]
 [[ ! -e "$HOME/.config/dotfiles/machine.conf" ]]
 
+# No Git access on preview, and no checkout changes while another run holds the lock.
+cat >"$TMP_ROOT/bin/git" <<'EOF'
+#!/bin/bash
+if [[ "$*" == *"pull --ff-only"* ]]; then
+  if flock -n "$DOTFILES_STATE_DIR/bootstrap.lock" true; then exit 41; fi
+fi
+printf '%s\n' "$*" >> "$HOME/git-calls"
+EOF
+chmod 755 "$TMP_ROOT/bin/git"
+export PATH="$TMP_ROOT/bin:$PATH"
+printf 'detect,core\n' >"$DOTFILES_STATE_DIR/selected-sections"
+[[ "$("$DOT_BIN" sync --print-plan)" == *'profile=base'* ]]
+rm "$XDG_CONFIG_HOME/dotfiles/machine.conf"
+[[ "$("$DOT_BIN" profile)" == profile=minimal ]]
+[[ "$("$DOT_BIN" sync --print-plan)" == *'profile=minimal'* ]]
+[[ "$("$DOT_BIN" sync --profile developer --print-plan)" == *'profile=developer'* ]]
+printf 'detect,terminal\n' >"$DOTFILES_STATE_DIR/selected-sections"
+[[ "$("$DOT_BIN" sync --print-plan)" == *'sections=detect,terminal'* ]]
+printf 'detect\n' >"$DOTFILES_STATE_DIR/selected-sections"
+"$DOT_BIN" preflight --json | jq -e '.sections == ["detect"]' >/dev/null
+status=0
+flock "$DOTFILES_STATE_DIR/bootstrap.lock" "$DOT_BIN" sync || status=$?
+[[ "$status" == 75 && ! -e "$HOME/git-calls" ]]
+status=0
+DOTFILES_FAIL_AT=prerequisites:before "$DOT_BIN" sync >"$TMP_ROOT/sync.log" 2>&1 || status=$?
+[[ "$status" == 97 ]] || {
+  cat "$TMP_ROOT/sync.log"
+  exit 1
+}
+grep -Fq 'pull --ff-only' "$HOME/git-calls"
+flock -w 3 "$DOTFILES_STATE_DIR/bootstrap.lock" true
+
 printf 'dot CLI test passed\n'

@@ -72,14 +72,19 @@ read_user() { printf -v "$2" s; }
 CHEZMOI_STATUS_OUTPUT="$(chezmoi status --source="$CHEZMOI_SOURCE" --exclude=scripts)"
 dotfiles_apply_selected_conflicts
 '''
-                result = subprocess.run(["bash", "-c", script, "_", str(ROOT)], env=self.env,
-                                        capture_output=True, text=True, timeout=20)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(child.read_text(), "local sentinel\n")
-                self.assertEqual(child.stat().st_mode, before.st_mode)
-                self.assertEqual(child.stat().st_ino, before.st_ino)
-                self.assertTrue(extra.exists())
-                self.assertEqual((self.home / ".new-parent/plugins/plugin/file.txt").read_bytes(), payload)
+                for policy in ("skip", "backup"):
+                    env = {**self.env, "DOTFILES_CONFLICT_POLICY": policy,
+                           "CONFLICT_AUTO_APPROVE": "true" if policy == "skip" else "false"}
+                    result = subprocess.run(["bash", "-c", script, "_", str(ROOT)], env=env,
+                                            capture_output=True, text=True, timeout=20)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(child.read_text(), "local sentinel\n")
+                    self.assertEqual(child.stat().st_mode, before.st_mode)
+                    self.assertEqual(child.stat().st_ino, before.st_ino)
+                    self.assertTrue(extra.exists())
+                    self.assertEqual((self.home / ".new-parent/plugins/plugin/file.txt").read_bytes(), payload)
+                    if policy == "skip":
+                        shutil.rmtree(self.home / ".new-parent")
                 accepted = subprocess.run(
                     ["bash", "-c", script.replace('read_user() { printf -v "$2" s; }',
                                                  'read_user() { printf -v "$2" a; }'), "_", str(ROOT)],

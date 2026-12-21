@@ -498,6 +498,7 @@ exit 0
         self.assertIn("Skipping ai_tools.codex_cli: mutable vendor install script", self.output)
         self.assertIn("Skipping ai_tools.antigravity_cli: mutable vendor install script", self.output)
         self.assertIn("./scripts/update-packages.sh --apply ai_tools.codex_cli", self.report)
+        self.assertIn("Installer review required for `ai_tools.codex_cli`", self.report)
 
         self.assertEqual(self.run_updater("--apply", "ai_tools.codex_cli"), 0, self.output)
         meta_after = yaml.safe_load((self.source / "packages.meta.yaml").read_text())

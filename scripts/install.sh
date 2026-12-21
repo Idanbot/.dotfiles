@@ -423,7 +423,7 @@ load_machine_profile() {
       profile)
         [[ "$value" =~ ^[a-z0-9_-]+$ ]] || {
           printf 'Invalid profile in %s\n' "$config" >&2
-          return 1
+          exit 2
         }
         select_profile "$value"
         return 0
@@ -431,6 +431,22 @@ load_machine_profile() {
     esac
   done <"$config"
   return 1
+}
+
+load_installed_selection() {
+  local saved="$STATE_ROOT/selected-sections" sections name
+  [[ -f "$saved" ]] || return 1
+  sections="$(<"$saved")"
+  parse_csv_sections "$sections" SELECTED_SECTIONS
+  PROFILE_NAME=custom
+  SELECTION_MODE=custom
+  for name in "${!BUILTIN_PROFILES[@]}"; do
+    if [[ "${BUILTIN_PROFILES[$name]}" == "$sections" ]]; then
+      PROFILE_NAME="$name"
+      SELECTION_MODE=profile
+      break
+    fi
+  done
 }
 
 resolve_selection() {
@@ -441,7 +457,7 @@ resolve_selection() {
       select_profile base
     elif [[ ${#WITHOUT_SECTIONS[@]} -gt 0 ]]; then
       select_profile full
-    elif load_machine_profile; then
+    elif load_machine_profile || load_installed_selection; then
       :
     elif [[ "$AUTO_APPROVE" == false ]] && interactive_tty_available; then
       show_menu
@@ -798,9 +814,15 @@ assert_supported_platform_early || exit 1
 
 acquire_bootstrap_lock() {
   local lock_file="$STATE_ROOT/bootstrap.lock" token deadline reason
+  local inherited="${DOTFILES_SYNC_LOCK_FD:-}"
+  unset DOTFILES_SYNC_LOCK_FD
   umask 077
   mkdir -p "$STATE_ROOT"
   chmod 700 "$STATE_ROOT"
+  if [[ -n "$inherited" ]] && ! [[ "$inherited" =~ ^[1-9][0-9]+$ && "/proc/$BASHPID/fd/$inherited" -ef "$lock_file" ]]; then
+    printf 'Invalid sync lock handoff\n' >&2
+    return 1
+  fi
   command -v flock >/dev/null 2>&1 || {
     printf 'Required command not found: flock\n' >&2
     return 1
@@ -819,7 +841,12 @@ acquire_bootstrap_lock() {
   (
     exec 7<"$LOCK_RELEASE_FIFO"
     exec 8>&-
-    exec 9>>"$lock_file"
+    if [[ -n "$inherited" ]]; then
+      exec 9>&"$inherited"
+      exec {inherited}>&-
+    else
+      exec 9>>"$lock_file"
+    fi
     chmod 600 "$lock_file"
     if [[ "$DOTFILES_LOCK_TIMEOUT" == 0 ]]; then
       if ! flock -n 9; then
@@ -835,6 +862,7 @@ acquire_bootstrap_lock() {
     exec cat <&7 >/dev/null
   ) &
   LOCK_HELPER_PID=$!
+  if [[ -n "$inherited" ]]; then exec {inherited}>&-; fi
 
   deadline=$((SECONDS + DOTFILES_LOCK_TIMEOUT + 5))
   while ((SECONDS <= deadline)); do
@@ -1116,9 +1144,14 @@ install_chezmoi_fallback() {
   fi
   (
     local arch asset base tmp expected dest digest stamp stamp_dir
-    local ledger="$state_root/installed.tsv" ledger_tmp="" stamp_tmp="" ledger_fd
+    local ledger="$state_root/installed.tsv" ledger_tmp="" stamp_tmp="" ledger_fd staged=""
+    dest="$HOME/.local/bin/chezmoi"
+    if [[ -e "$dest" || -L "$dest" || "$(realpath -m -- "$(dirname "$dest")")" != "$HOME/.local/bin" ]]; then
+      log_error "Preserving existing or redirected $dest. Review it and PATH before retrying."
+      exit 1
+    fi
     tmp="$(mktemp -d)" || exit 1
-    trap 'rm -rf -- "$tmp"; rm -f -- "${ledger_tmp:-}" "${stamp_tmp:-}"' EXIT
+    trap 'rm -rf -- "$tmp"; rm -f -- "${ledger_tmp:-}" "${stamp_tmp:-}" "${staged:-}"' EXIT
     arch="$(uname -m)"
     case "$arch" in
       x86_64) arch=amd64 ;;
@@ -1137,8 +1170,13 @@ install_chezmoi_fallback() {
     printf '%s  %s\n' "$expected" "$tmp/$asset" | sha256sum -c - || exit 1
     tar -xzf "$tmp/$asset" -C "$tmp" chezmoi || exit 1
     mkdir -p "$HOME/.local/bin" || exit 1
-    dest="$HOME/.local/bin/chezmoi"
-    install -m 0755 "$tmp/chezmoi" "$dest" || exit 1
+    [[ "$(realpath -e -- "$HOME/.local/bin")" == "$HOME/.local/bin" ]] || exit 1
+    staged="$(mktemp "$HOME/.local/bin/.chezmoi.XXXXXXXX")" || exit 1
+    install -m 0755 "$tmp/chezmoi" "$staged" || exit 1
+    timeout 10 "$staged" --version >/dev/null || exit 1
+    # Atomic no-replace publication, including if a destination appeared in flight.
+    [[ "$(realpath -e -- "$HOME/.local/bin")" == "$HOME/.local/bin" ]] || exit 1
+    ln -T -- "$staged" "$dest" || exit 1
 
     # Record ownership stamp and ledger entry atomically matching scripts/lib/ownership.sh.
     umask 077
@@ -1147,6 +1185,7 @@ install_chezmoi_fallback() {
     exec {ledger_fd}>"$state_root/ledger.lock" || exit 1
     chmod 600 "$state_root/ledger.lock" || exit 1
     flock -x "$ledger_fd" || exit 1
+    [[ ! -L "$dest" && "$dest" -ef "$staged" ]] || exit 1
     digest="$({
       stat -c '%a' "$dest"
       sha256sum <"$dest"
@@ -1347,10 +1386,7 @@ stage_apply() {
   if [[ -n "$CHEZMOI_STATUS_OUTPUT" ]]; then
     case "$DOTFILES_CONFLICT_POLICY" in
       skip)
-        log_warn "Conflict policy is skip; preserving current destination files"
-        log_info "Applying verified externals without overwriting managed config"
-        chezmoi_with_retry apply --source="$CHEZMOI_SOURCE" --include=dirs,externals --force --no-tty
-        return 0
+        log_warn "Conflict policy is skip; preserving existing files and conflicting external trees"
         ;;
       abort)
         log_error "Pending chezmoi changes found and conflict policy is abort"
@@ -1362,7 +1398,7 @@ stage_apply() {
     status_file="$RUN_DIR/chezmoi-status.txt"
     printf '%s\n' "$CHEZMOI_STATUS_OUTPUT" >"$status_file"
     chmod 600 "$status_file"
-    backup_output="$($CHEZMOI_SOURCE/scripts/backup.sh create --status-file "$status_file" --run-id "$DOTFILES_RUN_ID")"
+    backup_output="$("$CHEZMOI_SOURCE/scripts/backup.sh" create --status-file "$status_file" --run-id "$DOTFILES_RUN_ID")"
     BACKUP_ID="$(sed -n 's/^backup_id=//p' <<<"$backup_output" | tail -1)"
     [[ -n "$BACKUP_ID" ]] || {
       log_error "Backup did not return an identifier"
@@ -1383,6 +1419,7 @@ stage_apply() {
     fi
     return 1
   fi
+  [[ "$DOTFILES_CONFLICT_POLICY" != skip ]] || return 0
   ensure_managed_entrypoint dot
   ensure_managed_entrypoint dot-privacy
 }
