@@ -129,6 +129,7 @@ jobs:
           - {suite: behavior, id: behavior-2, shard: "2/2", platform: native, wsl: "false"}
           - {suite: behavior, scope: platform, platform: wsl-simulated, wsl: "true"}
           - {suite: upgrades, platform: native, wsl: "false"}
+          - {suite: advisories, platform: native, wsl: "false"}
           - {suite: selectors, platform: native, wsl: "false"}
           - {suite: workspace, platform: native, wsl: "false"}
           - {suite: benchmarks, platform: native, wsl: "false"}

@@ -266,6 +266,7 @@ dot backup [list|verify <id>|prune]    list, verify, or prune config backups
 dot restore <id>                       restore a config backup
 dot cache [status|prune [days]]        inspect or prune verified download cache
 dot reconcile                          re-run only changed package sections
+dot reconcile --dry-run --explain      list the inputs that changed for each section
 dot uninstall <tool>                   remove a ledger-owned tool safely
 dot workspace [dir]                    open a tmux agent workspace
 dot-agent-status [flags]               show registered agent CLI readiness
@@ -353,6 +354,31 @@ Plain `ssh`/`scp` on `rpi4`/`t420` run native Access login via [OpenSSH FD passi
 
 HTTPS Git auth uses GitHub CLI for `github.com` and `gist.github.com` (`gh auth login` / `gh auth switch`) and `git-credential-dotfiles` (Windows GCM on WSL when available, otherwise managed Linux GCM) for other hosts.
 
+## Pinned vulnerability check
+
+Run `./scripts/ci/docker-suite.sh advisories` to reproduce the required CI check.
+It sends mapped package coordinates and exact repository versions to OSV.
+It reads no provider inventory, needs no GitHub token and performs no release
+discovery. Review the coverage summary and the individual unmapped entries.
+A successful run covers only the queried pins. Unscored advisories and findings
+below High remain visible for review.
+
+The check blocks any unresolved High or Critical finding, including a newly
+published advisory for an unchanged pin. Failed or incomplete queries, missing
+CVSS support and invalid exceptions also fail CI. Transient request failures get
+two retries. Re-run a failed lookup once OSV is available. For a blocked pin,
+review the fix in [#34](https://github.com/Idanbot/.dotfiles/issues/34), update
+it through the [verified updater](#versions-and-supply-chain) and run the check again.
+
+If a fix has to wait, include a reviewed entry in the JSON array in
+[`scripts/ci/advisory-exceptions.json`](../scripts/ci/advisory-exceptions.json).
+Copy the exact `tool`, `version` and primary `advisory` ID from the blocked row.
+Set `severity` to `high` or `critical` and document the exposure and mitigation in
+`reason`. Set `expires` to a date in the next 30 days using `YYYY-MM-DD`. The
+exception expires at 00:00 UTC on that date. Changing the pin or escalating
+the severity requires fresh review. Remove the entry when the fix lands.
+The daily and weekly audit reports still show excepted findings.
+
 ## Secrets Boundary
 
 SOPS is installed as a utility, but no SOPS/age encryption or identities are configured. Keep SSH/GPG private keys, Git/GCM credentials, cloud credentials/kubeconfigs, `.env`/API tokens, AI session dirs, and any future age keys outside this repo. Future encrypted recovery belongs in a separate opt-in second phase. See [Security Model](security-model.md).
@@ -417,7 +443,7 @@ cloud-context prompt aws --refresh     # bypass 30s AWS account cache after SSO/
 
 | Tier | Trigger | Coverage |
 | --- | --- | --- |
-| Push/PR CI | Every change | Security/static scans, 2 native behavior shards, WSL behavior smoke, selectors, release smoke, Ubuntu 26.04 base + recovery E2E, workspace E2E |
+| Push/PR CI | Every change | OSV check for pinned tools, Arch CLI preservation, security/static scans, 2 native behavior shards, WSL behavior smoke, selectors, release smoke, Ubuntu 26.04 base + recovery E2E, workspace E2E |
 | Extended/heavy Docker E2E | Weekly, manual (`run_heavy_e2e=true`), or grouped-upgrade canary | Two-pass WSL base (24.04/26.04), `failure-resume`, `developer`, `agent`, `cloud`, full WSL, two-pass full native (24.04 & 26.04), rolling perf history |
 | Native ARM64 smoke | Monthly (`8th`) or manual (`ubuntu-24.04-arm`) | Cold Ubuntu 26.04 base + live release binary execution (`chezmoi`, `gh`, `eza`, `sops`, `starship`) |
 | Native Ubuntu VM | Monthly (`15th`) or manual | Ephemeral Ubuntu 24.04 VM + cold Ubuntu 26.04 container: two passes, backup restore, reapply, login shell, Kitty desktop, fontconfig, `ssh-agent.service` |
@@ -432,6 +458,11 @@ cloud-context prompt aws --refresh     # bypass 30s AWS account cache after SSO/
 ./scripts/ci/docker-suite.sh behavior          # unit/fixture contracts + seeded-upgrade migration E2E
 ./scripts/ci/docker-suite.sh upgrades          # release policy, metadata, updater rollback suites
 ./scripts/ci/docker-suite.sh workspace         # synthetic agent tmuxp workspace E2E
+
+# Live OSV, release and Arch checks in disposable containers
+./scripts/ci/docker-suite.sh advisories
+./scripts/ci/docker-suite.sh release
+./scripts/ci/omarchy.sh
 
 # Live E2E wrappers (logs + convergence reports retained under artifacts/)
 ./scripts/ci/e2e.sh base-native

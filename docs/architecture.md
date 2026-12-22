@@ -106,8 +106,9 @@ Python release and Node-engine compatibility rules live in
 names remain stable behind `scripts/lib.sh`.
 Install sections use distro signatures, upstream checksum manifests, pinned
 hashes, or verified signing-key fingerprints. Literal hash changes require
-review. Weekly and manually dispatched Version Audit runs publish a non-mutating
-upgrade and CVE report; routine bootstrap CI does not duplicate it. A monthly
+review. Routine CI runs the [pinned vulnerability check](handbook.md#pinned-vulnerability-check)
+in the validator image with public OSV queries only. Weekly and manually dispatched
+Version Audit runs also discover releases and publish upgrade advice. A monthly
 workflow materializes every fully verified candidate into one
 stable canary PR; it never merges. `scripts/update-packages.sh --apply-all` or
 `--apply section.tool@version` remains available for local acceptance.

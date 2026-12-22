@@ -97,6 +97,29 @@ exit "$FIXTURE_EXIT"
         self.assertTrue(any("maintenance-audit.sh weekly" in step.get("run", "")
                             for step in weekly["jobs"]["report"]["steps"]))
 
+    def test_pinned_advisories_cannot_be_removed_or_downgraded_to_a_report(self):
+        for mutation in ("absent", "warning-only", "ignored-failure"):
+            with self.subTest(mutation=mutation), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                copy_contract_fixture(root)
+                path = root / ".github/workflows/ci-checks.yml"
+                workflow = contracts.load(path)
+                job = workflow["jobs"]["contracts"]
+                if mutation == "absent":
+                    matrix = job["strategy"]["matrix"]
+                    matrix["include"] = [row for row in matrix["include"] if row["suite"] != "advisories"]
+                elif mutation == "warning-only":
+                    registry = root / "tests/suites.json"
+                    data = json.loads(registry.read_text())
+                    data["suites"]["advisories"]["checks"][0].remove("--gate")
+                    registry.write_text(json.dumps(data))
+                else:
+                    step = next(item for item in job["steps"] if "CI_SUITE" in item.get("env", {}))
+                    step["run"] += " || true"
+                path.write_text(contracts.yaml.safe_dump(workflow))
+                with self.assertRaises(AssertionError):
+                    contracts.check(root)
+
     def test_shard_and_platform_scheduling_drift_is_rejected(self):
         for mutation in ("duplicate-shard", "unfiltered-wsl", "missing-scope-argument"):
             with self.subTest(mutation=mutation), tempfile.TemporaryDirectory() as directory:
