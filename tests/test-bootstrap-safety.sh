@@ -95,14 +95,15 @@ event_check="$temporary/unified-events.jsonl"
   DOTFILES_RUN_ID="run-fixture"
   # shellcheck disable=SC2034
   CURRENT_STAGE="stage-fixture"
+  source "$temporary/install-redact.sh"
   source "$temporary/write-event.sh"
-  write_event warn "installer message"
+  write_event warn "$redact_sample"$'\n\001\033\037 token="fixture hidden"'
 )
 (
   export DOTFILES_EVENT_LOG="$event_check" DOTFILES_RUN_ID="run-fixture" DOTFILES_SECTION="lib-fixture"
   source "$DOTFILES_DIR/scripts/environment.sh"
   source "$DOTFILES_DIR/scripts/lib/logging.sh"
-  emit_event info "library message"
+  emit_event info "$redact_sample"$'\n\001\033\037 token="fixture hidden"'
 )
 DOTFILES_EVENT_LOG="$event_check" DOTFILES_RUN_ID="run-fixture" python3 -c '
 import importlib.util, json, sys
@@ -112,12 +113,16 @@ sys.path.insert(0, str(root / "scripts"))
 spec = importlib.util.spec_from_file_location("install_policy", root / "scripts/install-policy.py")
 mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)
-mod.say("INFO", "policy message", section="policy-fixture")
+mod.say("INFO", "TOKEN=tok-secret-1 password=\"fixture hidden\" \n\x01\x1b\x1f Authorization: Bearer bear-secret-5", section="policy-fixture")
 ' "$DOTFILES_DIR" >/dev/null
 python3 - "$event_check" <<'PY'
 import json, sys
 rows = [json.loads(line) for line in open(sys.argv[1], encoding="utf-8")]
 assert len(rows) == 3, rows
+for row in rows:
+    assert "\x01\x1b\x1f" in row["message"]
+    assert "[REDACTED]" in row["message"]
+    assert "secret-" not in row["message"] and "hidden" not in row["message"]
 assert [r["section"] for r in rows] == ["stage-fixture", "lib-fixture", "policy-fixture"], rows
 assert all("stage" not in r for r in rows), rows
 PY
@@ -333,6 +338,15 @@ printf '%s  chezmoi_%s_linux_%s.tar.gz\n' "$good_sha" "$expected_cz" "$arch_cz" 
     esac
   }
   source "$temporary/chezmoi-fallback.sh"
+  mkdir -p "$HOME/.local/bin"
+  printf 'user-owned\n' >"$HOME/.local/bin/chezmoi"
+  if install_chezmoi_fallback >/dev/null 2>&1; then exit 1; fi
+  grep -Fxq user-owned "$HOME/.local/bin/chezmoi"
+  rm "$HOME/.local/bin/chezmoi"
+  ln -s missing "$HOME/.local/bin/chezmoi"
+  if install_chezmoi_fallback >/dev/null 2>&1; then exit 1; fi
+  [[ -L "$HOME/.local/bin/chezmoi" && ! -e "$DOTFILES_STATE_DIR/installed.tsv" ]]
+  rm "$HOME/.local/bin/chezmoi"
   install_chezmoi_fallback
   [[ -x "$HOME/.local/bin/chezmoi" ]]
   [[ -z "$(find "$TMPDIR" -mindepth 1 -print)" ]]
@@ -342,6 +356,9 @@ printf '%s  chezmoi_%s_linux_%s.tar.gz\n' "$good_sha" "$expected_cz" "$arch_cz" 
   source "$DOTFILES_DIR/scripts/lib.sh"
   target_is_owned "$HOME/.local/bin/chezmoi"
 
+  # Use a fresh path so checksum rejection is tested independently of preservation.
+  export HOME="$temporary/cz-empty-home"
+  mkdir -p "$HOME"
   printf '%064d  chezmoi_%s_linux_%s.tar.gz\n' 0 "$expected_cz" "$arch_cz" >"$temporary/cz-fixture/checksums.txt"
   if install_chezmoi_fallback >/dev/null 2>&1; then
     printf 'Fallback installer accepted mismatched checksum\n' >&2

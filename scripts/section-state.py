@@ -6,8 +6,12 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import runpy
+import sys
 import tempfile
 import yaml
+
+sys.dont_write_bytecode = True
 
 # Keep the registry reader stdlib-only so standalone generation needs no PyYAML.
 _spec = importlib.util.spec_from_file_location("section_registry", Path(__file__).with_name("section-registry.py"))
@@ -19,9 +23,11 @@ def registry(root):
     return _registry.registry(root)
 
 
-def fingerprint(root, name):
+def section_inputs(root, name):
     entry = registry(root)[name]
-    inputs = {"schema": 2, "section": name, "definition": entry}
+    # Omarchy packages have a separate pacman plan and never run Ubuntu templates.
+    inputs = {"schema": 2, "section": name,
+              "definition": {key: value for key, value in entry.items() if key != "omarchy"}}
     if entry.get("externals"):
         inputs["externals"] = external_entries(root, name)
         helper = root / "scripts/reconcile-externals.sh"
@@ -52,7 +58,44 @@ def fingerprint(root, name):
     for filename in sorted(filenames):
         path = root / filename
         inputs[filename] = hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None
-    return hashlib.sha256(json.dumps(inputs, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    return inputs
+
+
+def digest(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def fingerprint(root, name):
+    return digest(section_inputs(root, name))
+
+
+def components(inputs):
+    # Explanations retain hashes and input names, never manifest values.
+    parts = {}
+    for key, value in inputs.items():
+        if key in ("packages.yaml", "packages.meta.yaml", "policies", "externals"):
+            for name, entry in value.items():
+                parts[f"{key} {name}"] = digest(entry)
+        else:
+            parts[key] = digest(value)
+    return parts
+
+
+def explain(root, state, name):
+    directory = state / "package-sections"
+    previous = directory / f"{name}.sha256"
+    details = directory / f"{name}.inputs.json"
+    if not previous.is_file():
+        print("no accepted fingerprint")
+        return
+    old = json.loads(details.read_text()) if details.is_file() else {}
+    if old.get("fingerprint") != previous.read_text().strip():
+        print("previous input details unavailable")
+        return
+    current = components(section_inputs(root, name))
+    for key in sorted(current.keys() | old["inputs"].keys()):
+        if current.get(key) != old["inputs"].get(key):
+            print(key)
 
 
 def external_entries(root, name):
@@ -64,16 +107,40 @@ def external_entries(root, name):
             if any(path == prefix or path.startswith(prefix + "/") for prefix in prefixes)}
 
 
-def record(root, state, name):
-    directory = state / "package-sections"
-    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
-    descriptor, temporary = tempfile.mkstemp(dir=directory)
+def publish(path, text):
+    descriptor, temporary = tempfile.mkstemp(dir=path.parent)
     try:
         with os.fdopen(descriptor, "w") as stream:
-            stream.write(fingerprint(root, name) + "\n")
-        os.replace(temporary, directory / f"{name}.sha256")
+            stream.write(text + "\n")
+        os.replace(temporary, path)
     finally:
         Path(temporary).unlink(missing_ok=True)
+
+
+def record(state, name, inputs):
+    directory = state / "package-sections"
+    if directory.resolve() != directory.absolute():
+        raise ValueError("Refusing redirected section state")
+    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+    current = digest(inputs)
+    publish(directory / f"{name}.inputs.json",
+            json.dumps({"fingerprint": current, "inputs": components(inputs)}, sort_keys=True))
+    publish(directory / f"{name}.sha256", current)
+
+
+def accept(root, state, run_dir):
+    plan = json.loads((run_dir / "plan.json").read_text())
+    sections = plan["sections"].split(",")
+    required = ["doctor", "update-report", *(f"section-{name}" for name in sections)]
+    if plan["doctor"] != "true" or not all((run_dir / "checkpoints" / f"{step}.done").is_file()
+                                           for step in required):
+        raise ValueError("Section acceptance is incomplete")
+    pending = {name: section_inputs(root, name) for name in sections}
+    source_digest = runpy.run_path(str(Path(__file__).with_name("run-plan.py")))["source_digest"]
+    if plan["source"] != str(root.resolve()) or source_digest(root) != plan["source_sha256"]:
+        raise ValueError("Source changed during installation. Rerun before recording section fingerprints")
+    for name, inputs in pending.items():
+        record(state, name, inputs)
 
 
 def selected_sections(state):
@@ -93,7 +160,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", type=Path, required=True)
     parser.add_argument("--state", type=Path)
-    parser.add_argument("command", choices=["list", "script", "fingerprint", "record", "selected", "externals", "describe", "commands"])
+    parser.add_argument("--run-dir", type=Path)
+    parser.add_argument("command", choices=["accept", "explain", "list", "script", "fingerprint", "record", "selected", "externals", "describe", "commands"])
     parser.add_argument("section", nargs="?")
     args = parser.parse_args()
     entries = registry(args.source)
@@ -104,6 +172,10 @@ def main():
             print(f"  {name:12s} {entry['description']}")
     elif args.command == "selected":
         print(selected_sections(args.state))
+    elif args.command == "accept":
+        if not args.run_dir or not args.state:
+            parser.error("accept needs --run-dir and --state")
+        accept(args.source, args.state, args.run_dir)
     elif args.section not in entries:
         parser.error(f"Unknown section: {args.section}")
     elif args.command == "script":
@@ -118,8 +190,10 @@ def main():
             print(path)
     elif args.command == "fingerprint":
         print(fingerprint(args.source, args.section))
+    elif args.command == "explain":
+        explain(args.source, args.state, args.section)
     else:
-        record(args.source, args.state, args.section)
+        record(args.state, args.section, section_inputs(args.source, args.section))
 
 
 if __name__ == "__main__":

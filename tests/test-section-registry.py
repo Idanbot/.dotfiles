@@ -275,8 +275,8 @@ class RegistryTests(unittest.TestCase):
             )
             runtime = {name for name, entry in sections.items() if entry["manifest"]}
             self.assertEqual(
-                runtime,
-                changed_by("scripts/dotfiles/future.py", b"# new runtime module\n"),
+                set(),
+                changed_by("scripts/dotfiles/capture.py", b"# unrelated capture helper\n"),
             )
             self.assertEqual(
                 runtime, changed_by("scripts/catalog.py", b"# changed shared probe\n")
@@ -284,6 +284,8 @@ class RegistryTests(unittest.TestCase):
             for filename in (
                 "scripts/dotfiles/metadata.py",
                 "scripts/dotfiles/releases.py",
+                "scripts/dotfiles/platforms.py",
+                "scripts/dotfiles/replacements.py",
                 "scripts/dotfiles/__init__.py",
             ):
                 self.assertEqual(

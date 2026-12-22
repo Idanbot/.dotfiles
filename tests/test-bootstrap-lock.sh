@@ -79,7 +79,7 @@ assert_no_lock_ipc() {
 lifecycle_home="$TEST_HOME/lifecycle-home"
 lifecycle_state="$TEST_HOME/lifecycle-state"
 lifecycle_bin="$TEST_HOME/lifecycle-bin"
-lifecycle_source="$TEST_HOME/lifecycle-source"
+lifecycle_source="$TEST_HOME/lifecycle source"
 mkdir -p "$lifecycle_home" "$lifecycle_state" "$lifecycle_bin" \
   "$lifecycle_source/.chezmoiscripts" "$lifecycle_source/scripts"
 cat >"$lifecycle_bin/sudo" <<'EOF'
@@ -96,6 +96,7 @@ cp -a "$DOTFILES_DIR/profiles" "$lifecycle_source/"
 cp "$DOTFILES_DIR/.chezmoi.yaml.tmpl" "$lifecycle_source/.chezmoi.yaml.tmpl"
 cp "$DOTFILES_DIR/scripts/environment.sh" "$lifecycle_source/scripts/environment.sh"
 cp "$DOTFILES_DIR/scripts/conflicts.sh" "$lifecycle_source/scripts/conflicts.sh"
+cp "$DOTFILES_DIR/scripts/backup.sh" "$lifecycle_source/scripts/backup.sh"
 cp "$DOTFILES_DIR/scripts/chezmoi-network.sh" "$lifecycle_source/scripts/chezmoi-network.sh"
 cp "$DOTFILES_DIR/scripts/run-plan.py" "$DOTFILES_DIR/scripts/section-state.py" "$DOTFILES_DIR/scripts/sections.json" \
   "$DOTFILES_DIR/scripts/section-registry.py" "$DOTFILES_DIR/scripts/install-policy.py" \
@@ -163,6 +164,17 @@ grep -Fq 'Injected failure before section-detect' <<<"$failure_output"
 assert_no_lock_ipc "$failure_state"
 failed_run_id="$(<"$failure_state/runs/latest")"
 [[ -f "$failure_state/runs/$failed_run_id/plan.json" ]]
+versions="$failure_state/runs/$failed_run_id/versions.json"
+cp "$versions" "$versions.original"
+printf ' ' >>"$versions"
+if damaged_output="$(PATH="$lifecycle_path" HOME="$failure_home" DOTFILES_STATE_DIR="$failure_state" \
+  DOTFILES_LOG=0 "$INSTALL" --resume="$failed_run_id" --yes 2>&1)"; then
+  printf 'resume accepted a modified version plan\n' >&2
+  exit 1
+fi
+grep -Fq 'version plan does not match the run' <<<"$damaged_output"
+[[ ! -f "$failure_state/runs/$failed_run_id/checkpoints/section-detect.done" ]]
+mv "$versions.original" "$versions"
 
 set +e
 recovery_output="$(
@@ -184,7 +196,7 @@ set -e
 }
 grep -Fq 'Bootstrap Complete' <<<"$recovery_output"
 grep -Fq 'apply already completed' <<<"$recovery_output"
-[[ "$(find "$failure_state/runs/$failed_run_id/attempts" -name '*.json' | wc -l)" -eq 2 ]]
+[[ "$(find "$failure_state/runs/$failed_run_id/attempts" -name '*.json' | wc -l)" -eq 3 ]]
 jq -e '.status == "success"' "$failure_state/runs/$failed_run_id/summary.json" >/dev/null
 assert_no_lock_ipc "$failure_state"
 
@@ -195,7 +207,7 @@ if changed_output="$(PATH="$lifecycle_path" HOME="$failure_home" DOTFILES_STATE_
   exit 1
 fi
 grep -Fq 'Resume inputs changed' <<<"$changed_output"
-[[ "$(find "$failure_state/runs/$failed_run_id/attempts" -name '*.json' | wc -l)" -eq 3 ]]
+[[ "$(find "$failure_state/runs/$failed_run_id/attempts" -name '*.json' | wc -l)" -eq 4 ]]
 
 # A completed doctor checkpoint must not suppress fresh health validation.
 cp "$DOTFILES_DIR/scripts/backup.sh" "$lifecycle_source/scripts/backup.sh"
@@ -218,6 +230,7 @@ set -e
   exit 1
 }
 doctor_run="$(<"$failure_state/runs/latest")"
+[[ ! -e "$failure_state/package-sections/detect.sha256" ]]
 backup_id="$(<"$failure_state/runs/$doctor_run/backup-id")"
 [[ -n "$backup_id" && -f "$failure_state/runs/$doctor_run/checkpoints/doctor.done" ]]
 PATH="$lifecycle_path" HOME="$failure_home" DOTFILES_STATE_DIR="$failure_state" DOTFILES_LOG=0 \
@@ -226,9 +239,22 @@ PATH="$lifecycle_path" HOME="$failure_home" DOTFILES_STATE_DIR="$failure_state" 
   exit 1
 }
 [[ "$(wc -l <"$failure_home/doctor-calls")" -eq 2 ]]
+[[ -s "$failure_state/package-sections/detect.sha256" ]]
 jq -e --arg backup "$backup_id" '.status == "success" and .backup_id == $backup' \
   "$failure_state/runs/$doctor_run/summary.json" >/dev/null
 [[ "$(find "$failure_state/runs/$doctor_run/attempts" -name '*.json' | wc -l)" -eq 2 ]]
+
+# Drift during an otherwise accepted run must not publish a new baseline.
+baseline="$failure_state/package-sections/detect.sha256"
+before="$(stat -c %i "$baseline")"
+printf '# changed during run\n' >>"$lifecycle_source/scripts/environment.sh"
+if /usr/bin/python3 "$lifecycle_source/scripts/section-state.py" --source "$lifecycle_source" \
+  --state "$failure_state" --run-dir "$failure_state/runs/$doctor_run" accept >"$failure_home/stale" 2>&1; then
+  printf 'accepted an altered source checkout\n' >&2
+  exit 1
+fi
+grep -Fq 'Source changed' "$failure_home/stale"
+[[ "$(stat -c %i "$baseline")" == "$before" ]]
 
 # Early failures before plan.json resume cleanly without duplicate plan preparation.
 early_home="$TEST_HOME/early-home"

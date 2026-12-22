@@ -37,6 +37,35 @@ class BackupLockTests(unittest.TestCase):
         )
         (self.home / ".zshrc").write_text("changed\n")
 
+    def test_incomplete_inventory_is_rejected_before_restore(self):
+        self.status.write_text("MM .zshrc\n A .missing\n")
+        self.run_backup("create", "--status-file", str(self.status))
+        snapshot = (self.state / "backups/latest").resolve()
+        manifest = snapshot / "manifest.tsv"
+        original = manifest.read_bytes()
+        for damage in (original[:-1], original.splitlines(keepends=True)[0],
+                       b"".join(original.splitlines(keepends=True)[:-1]),
+                       original.replace(b".missing", b".newfile")):
+            manifest.write_bytes(damage)
+            for args in [("verify", "latest"), ("restore", "latest", "--force")]:
+                self.assertNotEqual(self.run_backup(*args, check=False).returncode, 0)
+            self.assertEqual((self.home / ".zshrc").read_text(), "changed\n")
+        manifest.write_bytes(original)
+        extra = snapshot / "files/unlisted"
+        extra.touch()
+        self.assertNotEqual(self.run_backup("verify", "latest", check=False).returncode, 0)
+        extra.unlink()
+        self.run_backup("verify", "latest")
+        (snapshot / "inventory").unlink()
+        self.assertNotEqual(self.run_backup("verify", "latest", check=False).returncode, 0)
+        legacy = snapshot.rename(snapshot.with_name("legacy"))
+        self.assertIn("legacy", self.run_backup("verify", legacy.name).stderr)
+        (self.home / ".zshrc").write_text("after snapshot\n")
+        self.run_backup("restore", legacy.name, "--force")
+        self.assertEqual((self.home / ".zshrc").read_text(), "changed\n")
+        (legacy / "manifest.tsv").write_bytes(original.splitlines(keepends=True)[0])
+        self.assertNotEqual(self.run_backup("verify", legacy.name, check=False).returncode, 0)
+
     def run_backup(self, *arguments, check=True, **environment):
         return subprocess.run(
             ["bash", str(ROOT / "scripts/backup.sh"), *arguments],
@@ -209,8 +238,11 @@ class BackupLockTests(unittest.TestCase):
     def test_reconcile_hands_off_lock_to_its_installer_without_deadlock(self):
         runner = self.home / "run-section"
         runner.write_text(
-            '#!/bin/sh\nflock -n "$DOTFILES_STATE_DIR/bootstrap.lock" sh -c \'echo installed > "$HOME/installed"\'\n'
+            '#!/bin/sh\nset -e\nflock -n "$DOTFILES_STATE_DIR/bootstrap.lock" sh -c \'echo installed > "$HOME/installed"\'\n'
         )
+        with runner.open("a") as script:
+            script.write('/usr/bin/python3 "$DOTFILES_SOURCE_DIR/scripts/section-state.py" '
+                         '--source "$DOTFILES_SOURCE_DIR" --state "$DOTFILES_STATE_DIR" record "$1"\n')
         runner.chmod(0o755)
         result = subprocess.run(
             [

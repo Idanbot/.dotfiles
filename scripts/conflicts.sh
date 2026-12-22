@@ -111,6 +111,15 @@ dotfiles_conflict_validate() {
 }
 
 # Edit a copy, with the managed version as a reference; never change source state.
+dotfiles_publish_merge() {
+  local candidate="$1" rel="$2"
+  if [[ -n "${rollback_dir:-}" ]]; then
+    dotfiles_write_journal merge "$candidate" "$rel"
+  else
+    mv -Tf -- "$candidate" "$HOME/$rel"
+  fi
+}
+
 dotfiles_conflict_review_merge() (
   local source="$1" rel="$2" target temporary answer tty_fd
   local -a editor
@@ -134,7 +143,7 @@ dotfiles_conflict_review_merge() (
   read_user 'Apply reviewed candidate? [y/N]: ' answer || return 1
   [[ "$answer" == y || "$answer" == Y ]] || return 3
   chmod --reference="$target" "$temporary/candidate" || return 1
-  mv -Tf -- "$temporary/candidate" "$target" || return 1
+  dotfiles_publish_merge "$temporary/candidate" "$rel" || return 1
 )
 
 dotfiles_conflict_merge_append() (
@@ -194,7 +203,7 @@ dotfiles_conflict_merge_append() (
   printf '%s\n' "$end_marker" >>"$merged_file" || return 1
   dotfiles_conflict_validate "$rel" "$merged_file" || return 1
   chmod --reference="$target" "$merged_file" || return 1
-  mv -Tf -- "$merged_file" "$target" || return 1
+  dotfiles_publish_merge "$merged_file" "$rel" || return 1
   rm -f "$managed_file" "$local_file"
 )
 
@@ -282,12 +291,40 @@ dotfiles_conflict_prompt() {
   done
 }
 
-dotfiles_apply_selected_conflicts() {
-  local -a apply_targets=() protected_targets=() external_targets=() blocked_externals=() selected=() directory_targets=()
-  local line rel action all_action="" merge_status
-  local had_conflict=false
+dotfiles_write_journal() {
+  local operation="$1"
+  shift
+  /usr/bin/python3 "$CHEZMOI_SOURCE/scripts/dotfiles/rollback.py" "$operation" "$rollback_dir" \
+    "${DOTFILES_STATE_DIR:-$HOME/.local/state/dotfiles}/backups/$BACKUP_ID" "$@"
+}
 
-  if [[ "${CONFLICT_AUTO_APPROVE:-false}" == true ]]; then
+dotfiles_config_apply() {
+  local status=0
+  if [[ -z "${rollback_dir:-}" ]]; then
+    chezmoi_with_retry apply "$@"
+    return $?
+  fi
+  dotfiles_write_journal begin "$CHEZMOI_SOURCE" "$@" || return 1
+  chezmoi_with_retry apply "$@" || status=$?
+  # A failed command can still have published some of its targets.
+  dotfiles_write_journal finish "$CHEZMOI_SOURCE" || return 1
+  return "$status"
+}
+
+dotfiles_apply_selected_conflicts() {
+  local -a apply_targets=() protected_targets=() external_roots=() external_targets=() blocked_externals=() selected=() directory_targets=()
+  local -A is_external=()
+  local line rel action all_action="" merge_status target destination_state
+  local external ancestor has_parent blocked covered external_output
+  local external_index=0 had_conflict=false
+  local skip_config=false
+
+  if [[ "${DOTFILES_CONFLICT_POLICY:-backup}" == skip ]]; then
+    # Never fall through to the unrestricted fast path, even on a clean status.
+    skip_config=true
+    had_conflict=true
+    all_action=skip
+  elif [[ "${CONFLICT_AUTO_APPROVE:-false}" == true ]]; then
     all_action=replace
     log_info "Non-interactive conflict mode: replacing pending destinations after backup"
   fi
@@ -295,18 +332,21 @@ dotfiles_apply_selected_conflicts() {
   while IFS= read -r line <&3; do
     line="${line%$'\r'}"
     [[ -n "$line" ]] || continue
-    rel="$(dotfiles_conflict_status_path "$line")"
+    rel="${line:3}"
+    rel="${rel#"${rel%%[![:space:]]*}"}"
     [[ -n "$rel" ]] || continue
+    target="$HOME/$rel"
 
     # Chezmoi reports parent directories as well as their files. Applying a
     # parent would bypass a user's decision for a skipped child, so directory
     # entries are handled by --include=dirs below and never applied directly.
-    if [[ -d "$HOME/$rel" && ! -L "$HOME/$rel" ]]; then
+    if [[ -d "$target" && ! -L "$target" ]]; then
       continue
     fi
 
     action=replace
-    if dotfiles_conflict_destination_modified "$line"; then
+    destination_state="${line:1:1}"
+    if [[ ("$destination_state" =~ [AMDR] || "$skip_config" == true) && (-e "$target" || -L "$target") ]]; then
       had_conflict=true
       if [[ "$all_action" == replace || "$all_action" == skip ]]; then
         action="$all_action"
@@ -363,55 +403,125 @@ dotfiles_apply_selected_conflicts() {
   done 3<<<"$CHEZMOI_STATUS_OUTPUT"
 
   if [[ "$had_conflict" == false ]]; then
-    if ! chezmoi_with_retry apply --source="$CHEZMOI_SOURCE" --exclude=scripts --force --no-tty; then
+    if ! dotfiles_config_apply --source="$CHEZMOI_SOURCE" --exclude=scripts --force --no-tty; then
       return 1
     fi
     return 0
   fi
 
-  local external target blocked external_output
-  external_output="$(chezmoi_with_retry managed --source="$CHEZMOI_SOURCE" --include=externals --path-style=absolute)" || return 1
+  external_output="$(chezmoi_with_retry managed --source="$CHEZMOI_SOURCE" --include=externals --path-style=absolute --no-tty)" || return 1
   while IFS= read -r external; do
     [[ -n "$external" ]] || continue
-    blocked=false
-    for target in "${protected_targets[@]}"; do
-      [[ "$target" != "$external" && "$target" != "$external/"* ]] || blocked=true
+    is_external["$external"]=1
+  done <<<"$external_output"
+
+  if ((${#is_external[@]} > 0)); then
+    for external in "${!is_external[@]}"; do
+      ancestor="$external"
+      has_parent=false
+      while [[ "$ancestor" == */* ]]; do
+        ancestor="${ancestor%/*}"
+        [[ -n "$ancestor" ]] || break
+        if [[ -n "${is_external[$ancestor]+present}" ]]; then
+          has_parent=true
+          break
+        fi
+      done
+      [[ "$has_parent" == true ]] || external_roots+=("$external")
     done
+    if ((${#external_roots[@]} > 0)); then
+      mapfile -t external_roots < <(printf '%s\n' "${external_roots[@]}" | LC_ALL=C sort)
+    fi
+  fi
+
+  for external in "${external_roots[@]}"; do
+    blocked=false
+    if ((${#protected_targets[@]} > 0)); then
+      for target in "${protected_targets[@]}"; do
+        if [[ "$target" == "$external" || "$target" == "$external/"* || "$external" == "$target/"* ]]; then
+          blocked=true
+          break
+        fi
+      done
+    fi
     if [[ "$blocked" == true ]]; then
       blocked_externals+=("$external")
       log_skip "Preserving external subtree containing reviewed or skipped destinations: $external"
     else
       external_targets+=("$external")
     fi
-  done <<<"$external_output"
-  for target in "${apply_targets[@]}"; do
-    blocked=false
-    for external in "${blocked_externals[@]}" "${external_targets[@]}"; do
-      [[ "$target" != "$external" && "$target" != "$external/"* ]] || blocked=true
-    done
-    [[ "$blocked" == true ]] || selected+=("$target")
   done
-  apply_targets=("${selected[@]}")
-  external_output="$(chezmoi_with_retry managed --source="$CHEZMOI_SOURCE" --include=dirs --path-style=absolute)" || return 1
+
+  if ((${#is_external[@]} > 0)); then
+    for target in "${apply_targets[@]}"; do
+      ancestor="$target"
+      covered=false
+      while :; do
+        if [[ -n "${is_external[$ancestor]+present}" ]]; then
+          covered=true
+          break
+        fi
+        [[ "$ancestor" == */* ]] || break
+        ancestor="${ancestor%/*}"
+        [[ -n "$ancestor" ]] || break
+      done
+      [[ "$covered" == true ]] || selected+=("$target")
+    done
+    apply_targets=("${selected[@]}")
+  fi
+
+  external_output="$(chezmoi_with_retry managed --source="$CHEZMOI_SOURCE" --include=dirs --path-style=absolute --no-tty)" || return 1
   while IFS= read -r external; do
     [[ -n "$external" ]] || continue
     blocked=false
-    for target in "${protected_targets[@]}"; do
-      [[ "$external" != "$target" && "$external" != "$target/"* ]] || blocked=true
-    done
+    if ((${#is_external[@]} > 0)); then
+      ancestor="$external"
+      while :; do
+        if [[ -n "${is_external[$ancestor]+present}" ]]; then
+          blocked=true
+          break
+        fi
+        [[ "$ancestor" == */* ]] || break
+        ancestor="${ancestor%/*}"
+        [[ -n "$ancestor" ]] || break
+      done
+    fi
+    if [[ "$blocked" == false && ${#protected_targets[@]} -gt 0 ]]; then
+      for target in "${protected_targets[@]}"; do
+        if [[ "$external" == "$target" || "$external" == "$target/"* ]]; then
+          blocked=true
+          break
+        fi
+      done
+    fi
     [[ "$blocked" == true ]] || directory_targets+=("$external")
   done <<<"$external_output"
-  if ((${#directory_targets[@]})); then
-    chezmoi_with_retry apply --source="$CHEZMOI_SOURCE" --include=dirs --recursive=false --force --no-tty "${directory_targets[@]}" || return 1
+
+  if ((${#directory_targets[@]} > 0)); then
+    log_info "Applying ${#directory_targets[@]} managed directory(ies)"
+    dotfiles_config_apply --source="$CHEZMOI_SOURCE" --include=dirs --recursive=false --force --no-tty "${directory_targets[@]}" || return 1
   fi
   # Archives must precede managed overlays, including unchanged overlay files.
-  if ((${#external_targets[@]})); then
-    chezmoi_with_retry apply --source="$CHEZMOI_SOURCE" --include=externals --force --no-tty "${external_targets[@]}" || return 1
-    chezmoi_with_retry apply --source="$CHEZMOI_SOURCE" --exclude=scripts,externals --force --no-tty "${external_targets[@]}" || return 1
+  if ((${#external_targets[@]} > 0)); then
+    for external in "${external_targets[@]}"; do
+      external_index=$((external_index + 1))
+      if [[ "$external" == "$HOME/"* ]]; then
+        log_info "Applying external archive ($external_index/${#external_targets[@]}): ~/${external#"$HOME"/}"
+      else
+        log_info "Applying external archive ($external_index/${#external_targets[@]}): $external"
+      fi
+      dotfiles_config_apply --source="$CHEZMOI_SOURCE" --include=externals --force --no-tty "$external" || return 1
+      if [[ "$skip_config" != true ]]; then
+        dotfiles_config_apply --source="$CHEZMOI_SOURCE" --exclude=scripts,externals --force --no-tty "$external" || return 1
+      fi
+    done
+  fi
+  if [[ "$skip_config" == true ]]; then
+    return 0
   fi
   if [[ ${#apply_targets[@]} -gt 0 ]]; then
     log_info "Applying ${#apply_targets[@]} selected managed file(s)"
-    if ! chezmoi_with_retry apply --source="$CHEZMOI_SOURCE" --exclude=scripts,externals --force --no-tty "${apply_targets[@]}"; then
+    if ! dotfiles_config_apply --source="$CHEZMOI_SOURCE" --exclude=scripts,externals --force --no-tty "${apply_targets[@]}"; then
       return 1
     fi
   else

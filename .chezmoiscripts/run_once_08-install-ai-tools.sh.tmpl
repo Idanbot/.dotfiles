@@ -31,12 +31,18 @@ if [[ -z "$CODEX_PATH" || "$CODEX_PATH" == "$HOME/.nvm/"* ]]; then
   retry_command "Codex standalone installer" 4 5 \
     env CODEX_NON_INTERACTIVE=1 sh "$tmpdir/codex-install.sh"
   rm -rf "$tmpdir"
-  export PATH="$HOME/.local/bin:$PATH"
-  is_installed codex || {
+  CODEX_INSTALLED_PATH=""
+  if [[ -x "$HOME/.local/bin/codex" ]]; then
+    CODEX_INSTALLED_PATH="$HOME/.local/bin/codex"
+  else
+    CODEX_INSTALLED_PATH="$(command -v codex 2>/dev/null || true)"
+    [[ "$CODEX_INSTALLED_PATH" != "$HOME/.nvm/"* ]] || CODEX_INSTALLED_PATH=""
+  fi
+  if [[ -z "$CODEX_INSTALLED_PATH" ]]; then
     log_error "Codex standalone installer did not expose codex in PATH"
     exit 1
-  }
-  record_install codex "$(observe_version codex --version | head -1 || printf standalone)" openai-installer "$(command -v codex)"
+  fi
+  record_install codex "$(observe_version "$CODEX_INSTALLED_PATH" --version | head -1 || printf standalone)" openai-installer "$CODEX_INSTALLED_PATH"
   ((_INSTALLED++)) || true
   log_success "Codex standalone CLI installed"
 else
@@ -56,13 +62,18 @@ else
     env HOME="$tmpdir/home" bash "$tmpdir/antigravity-install.sh" \
     --dir "$install_home/.local/bin"
   rm -rf "$tmpdir"
-  export PATH="$HOME/.local/bin:$PATH"
-  is_installed agy || {
+  AGY_INSTALLED_PATH=""
+  if [[ -x "$HOME/.local/bin/agy" ]]; then
+    AGY_INSTALLED_PATH="$HOME/.local/bin/agy"
+  else
+    AGY_INSTALLED_PATH="$(command -v agy 2>/dev/null || true)"
+  fi
+  if [[ -z "$AGY_INSTALLED_PATH" ]]; then
     log_error "Antigravity standalone installer did not expose agy in PATH"
     exit 1
-  }
-  record_install antigravity "$(observe_version agy --version | head -1 || printf standalone)" \
-    google-installer "$(command -v agy)"
+  fi
+  record_install antigravity "$(observe_version "$AGY_INSTALLED_PATH" --version | head -1 || printf standalone)" \
+    google-installer "$AGY_INSTALLED_PATH"
   ((_INSTALLED++)) || true
   log_success "Antigravity standalone CLI installed"
 fi

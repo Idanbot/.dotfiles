@@ -108,7 +108,7 @@ def snapshot(home, state, managed_paths, config_diff):
         "destinations": destinations,
         "ledger": rows,
         "preserved": preserved,
-        "config_diff": config_diff,
+        "config_diff": hashlib.sha256(config_diff.encode()).hexdigest() if config_diff else "",
         "replacements": replacements,
     }
 
@@ -124,6 +124,8 @@ def differences(before, after):
     for key in ("ledger", "config_diff"):
         if before[key] != after[key]:
             changes.append(f"{key} changed between installation passes")
+    if after["config_diff"]:
+        changes.append("Final managed configuration still differs from the source")
     return changes
 
 

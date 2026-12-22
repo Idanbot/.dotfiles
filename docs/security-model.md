@@ -45,6 +45,9 @@ installer environment or command line.
 - GitHub Actions use full commit SHAs.
 - Gitleaks scans full history without broad path exclusions.
 - Trivy scans vulnerabilities, secrets, and configuration.
+- The [pinned vulnerability check](handbook.md#pinned-vulnerability-check) blocks
+  unresolved High and Critical OSV findings before live installation tests.
+  It reports unmapped pins and unscored advisories separately.
 - Actionlint, Zizmor, Hadolint, and dependency review gate E2E execution.
 
 Checksums do not replace signatures, but they prevent accidental or unreviewed

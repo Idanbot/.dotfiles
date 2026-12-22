@@ -281,4 +281,76 @@ for approval in '' java; do
     [[ ! -e "$root/25.0.5+1" ]]
   )
 done
+
+# run_once_04 must not prepend ~/.local/bin mid-section ahead of an earlier
+# system/external bin directory, keeping python3/java resolution aligned with preflight.
+awk '/^UV_VERSION=/ {block=1} /^print_summary/ {exit} block' \
+  "$DOTFILES_DIR/.chezmoiscripts/run_once_04-install-languages.sh.tmpl" >"$temporary/uv-python-java.sh"
+(
+  export HOME="$temporary/lang-path-order"
+  export DOTFILES_STATE_DIR="$HOME/state"
+  export DOTFILES_VERSION_PLAN="$HOME/versions.json"
+  mkdir -p "$HOME/sys/bin" "$HOME/.local/bin"
+  printf '#!/bin/sh\necho "uv 99.0.0"\n' >"$HOME/.local/bin/uv"
+  printf '#!/bin/sh\necho "Python 99.0.0"\n' >"$HOME/sys/bin/python3"
+  printf '#!/bin/sh\necho "Python 3.0.0"\n' >"$HOME/.local/bin/python3"
+  printf '#!/bin/sh\necho "openjdk version 99.0.0" >&2\n' >"$HOME/sys/bin/java"
+  printf '#!/bin/sh\necho "openjdk version 17.0.0" >&2\n' >"$HOME/.local/bin/java"
+  chmod +x "$HOME/sys/bin/"* "$HOME/.local/bin/"*
+  export PATH="$HOME/sys/bin:/usr/bin:/bin"
+  /usr/bin/python3 "$DOTFILES_DIR/scripts/install-policy.py" preflight \
+    --source "$DOTFILES_DIR" --sections languages --reviewed-baseline \
+    --plan "$DOTFILES_VERSION_PLAN" >"$HOME/preflight.log"
+  source "$DOTFILES_DIR/scripts/lib.sh"
+  ARCH="$(get_arch)"
+  export ARCH
+  source "$temporary/uv-python-java.sh" >"$HOME/section.log"
+  [[ "$(command -v python3)" == "$HOME/sys/bin/python3" ]]
+  [[ "$(command -v java)" == "$HOME/sys/bin/java" ]]
+  [[ "$_PRESERVED" -eq 0 ]]
+  ! grep -Fq 'run-plan inputs changed' "$HOME/section.log"
+)
+
+# run_once_08 must not prepend ~/.local/bin after installing codex/agy, keeping
+# downstream command resolution aligned with preflight when /usr/bin-like dirs precede ~/.local/bin.
+awk '/^CODEX_PATH=/ {block=1} /^AGY_SETTINGS=/ {exit} block' \
+  "$DOTFILES_DIR/.chezmoiscripts/run_once_08-install-ai-tools.sh.tmpl" >"$temporary/codex-agy.sh"
+(
+  export HOME="$temporary/ai-path-order"
+  export DOTFILES_STATE_DIR="$HOME/state"
+  export DOTFILES_VERSION_PLAN="$HOME/versions.json"
+  mkdir -p "$HOME/sys/bin" "$HOME/.local/bin"
+  printf '#!/bin/sh\necho "rtk 99.0.0"\n' >"$HOME/sys/bin/rtk"
+  printf '#!/bin/sh\necho "rtk 0.1.0"\n' >"$HOME/.local/bin/rtk"
+  chmod +x "$HOME/sys/bin/rtk" "$HOME/.local/bin/rtk"
+  export PATH="$HOME/sys/bin:/usr/bin:/bin"
+  /usr/bin/python3 "$DOTFILES_DIR/scripts/install-policy.py" preflight \
+    --source "$DOTFILES_DIR" --sections ai --reviewed-baseline \
+    --plan "$DOTFILES_VERSION_PLAN" >"$HOME/preflight.log"
+  source "$DOTFILES_DIR/scripts/lib.sh"
+  download_vendor_installer() {
+    case "$1" in
+      codex_cli)
+        cat >"$2" <<'SH'
+#!/bin/sh
+printf '#!/bin/sh\necho "codex 1.0.0"\n' >"$HOME/.local/bin/codex"
+chmod +x "$HOME/.local/bin/codex"
+SH
+        ;;
+      antigravity_cli)
+        cat >"$2" <<'SH'
+#!/bin/sh
+dir="$2"
+printf '#!/bin/sh\necho "agy 1.0.0"\n' >"$dir/agy"
+chmod +x "$dir/agy"
+SH
+        ;;
+    esac
+  }
+  source "$temporary/codex-agy.sh" >"$HOME/section.log"
+  [[ -x "$HOME/.local/bin/codex" && -x "$HOME/.local/bin/agy" ]]
+  [[ "$(command -v rtk)" == "$HOME/sys/bin/rtk" ]]
+  rtk_target="$(jq -r '.tools["ai_tools.rtk"].decision.target' "$DOTFILES_VERSION_PLAN")"
+  [[ "$(version_plan_decision ai_tools.rtk "$rtk_target" "$(command -v rtk)")" != preserve-stale ]]
+)
 printf 'Runtime staging test passed\n'

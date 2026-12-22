@@ -199,6 +199,10 @@ for pass in $(seq 1 "$PASSES"); do
   expect 'Could not snapshot managed state for convergence' /usr/bin/python3 /dotfiles/scripts/convergence.py snapshot \
     --home "$HOME" --state "$STATE_DIR" --source /dotfiles \
     --output "$ARTIFACT_DIR/convergence-pass-$pass.json"
+  if ((pass == PASSES)); then
+    expect 'Final managed configuration differs from the source' jq -e '.config_diff == ""' \
+      "$ARTIFACT_DIR/convergence-pass-$pass.json" >/dev/null
+  fi
   if ((pass > 1)); then
     /usr/bin/python3 /dotfiles/scripts/convergence.py compare \
       "$ARTIFACT_DIR/convergence-pass-$((pass - 1)).json" \

@@ -4,7 +4,7 @@
 [![CVE Audit](https://github.com/Idanbot/.dotfiles/actions/workflows/vulnerability-audit.yml/badge.svg)](https://github.com/Idanbot/.dotfiles/actions/workflows/vulnerability-audit.yml)
 [![Version Audit](https://github.com/Idanbot/.dotfiles/actions/workflows/version-audit.yml/badge.svg)](https://github.com/Idanbot/.dotfiles/actions/workflows/version-audit.yml)
 
-Repeatable, observable development-environment bootstrap for **Ubuntu 24.04 & 26.04 LTS** (`amd64`/`arm64`, native Linux or WSL2), plus a config-only SSH profile for **Android Termux**.
+Repeatable, observable development-environment bootstrap for **Ubuntu 24.04 & 26.04 LTS** (`amd64`/`arm64`, native Linux or WSL2), with a [native Omarchy workstation profile](#omarchy) and a config-only SSH profile for **Android Termux**.
 [Chezmoi](https://www.chezmoi.io/) renders configuration; a single orchestrator (`scripts/install.sh`) manages tool installs, integrity verification, backups, logging, and post-install acceptance.
 
 ## At a Glance
@@ -17,7 +17,7 @@ Repeatable, observable development-environment bootstrap for **Ubuntu 24.04 & 26
 
 ## Quick Start
 
-Requires internet access and `sudo`. The installer detects Ubuntu 24.04 (Noble) or 26.04 (Resolute) from `/etc/os-release` and never upgrades the OS.
+On an existing Omarchy workstation, use the [local checkout instructions](#omarchy). For Ubuntu, the commands below require internet access and `sudo`. The installer detects Ubuntu 24.04 (Noble) or 26.04 (Resolute) from `/etc/os-release` and never upgrades the OS.
 
 ```bash
 # Interactive profile selector
@@ -47,6 +47,7 @@ Want to try it without touching your host? Run a [disposable two-pass Docker ins
 | `agent` | Developer setup plus AI coding CLIs |
 | `cloud` | Developer setup plus container and cloud CLIs |
 | `full` | All applicable sections for the detected Ubuntu release |
+| `omarchy` | [Native x86_64 Arch workstation](#omarchy) with pacman, CLI tools and three standalone helpers |
 | `termux` | [SSH aliases only](#termux) from a local checkout (no packages) |
 
 From a local checkout, preview or customize selection before installing (`--with` extends `base` and resolves dependencies automatically):
@@ -72,9 +73,11 @@ Standard `cat` and `ls` are never shadowed by aliases.
 | `dot diff` | Preview pending managed configuration changes |
 | `dot sync` | Fast-forward pull source and run the installer |
 | `dot doctor` | Run post-install acceptance checks |
+| `dot doctor --ownership` | Recheck recorded paths and content hashes without changing installed tools (Ubuntu and WSL) |
 | `dot doctor --readiness` | Offline, identifier-free capability checklist (`--verify-access` adds bounded read-only provider probes) |
 | `dot preflight` | Preview active versions, paths, ownership, and upgrade targets |
 | `dot reconcile` | Re-apply only package sections whose manifest inputs changed |
+| `dot reconcile --dry-run --explain` | Show which inputs changed for each section without applying changes (Ubuntu and WSL) |
 | `dot privacy` | Audit managed telemetry and nonessential traffic controls |
 | `dot check-local` | Offline syntax and permission check (diagnostic codes only; [local review](docs/local-review.md)) |
 
@@ -122,6 +125,22 @@ Machine-specific settings belong in ignored local overlays rather than editing d
 
 Interactive runs prompt on conflicts (skip, replace, reviewed merge, diff, or quit); `--yes` backs up and replaces managed files without taking over unowned software. See [Conflicts](docs/handbook.md#configuration-conflicts) and [Preserved State](docs/handbook.md#preserved-local-state).
 
+## Omarchy
+
+Use a local checkout as your normal user on an existing **x86_64 Omarchy** workstation. Complete the usual Omarchy update first if your package databases are stale.
+
+```bash
+git clone https://github.com/Idanbot/.dotfiles.git ~/.dotfiles
+cd ~/.dotfiles
+./scripts/install.sh --profile omarchy --print-plan
+./scripts/install.sh --profile omarchy
+./dot_local/bin/executable_dot doctor
+```
+
+[Docker verification](#verification) exercises real pacman transactions with synthetic desktop files. A local Omarchy session is still needed to verify Hyprland, themes, keybindings and shell startup.
+
+The profile checks the proposed pacman transaction and installs missing command-line tools from signed Arch repositories. It preserves existing commands, Hyprland, Omarchy themes and keybindings, Bash, mise, Neovim configuration, SSH and credentials. It leaves your Chezmoi source alone. Keep the checkout for `dot sync`. See [scope, recovery and verification](docs/handbook.md#omarchy-workstation).
+
 ## Termux
 
 Deploy shared SSH aliases on native Android Termux (or an emulator) without running the Ubuntu bootstrap:
@@ -144,7 +163,7 @@ Reviewed repository baselines (`distro` uses signed APT repositories; `standalon
 | --- | --- |
 | bootstrap | `chezmoi` 2.74.2 |
 | core | `bubblewrap` distro, `fzf` 0.75.0, `fd` 10.4.2, `ripgrep` 15.1.0, `bat` 0.26.1, `eza` 0.23.5, `lazygit` 0.67.0, `btop` 1.4.7, `starship` 1.28.0, `github_cli` 2.106.1, `jq` distro, `gojq` distro, `yq` distro, `pigz` distro, `zstd` distro, `htop` distro, `zoxide` distro, `direnv` distro, `git-delta` distro, `hyperfine` distro, `duf` distro, `sops` 3.13.3, `lazydocker` 0.25.2, `tealdeer` 1.9.1, `curlie` 1.8.2, `trippy` 0.13.0, `ast_grep` 0.51.3, `gitleaks` 8.30.1 |
-| languages | `go` 1.27.4, `rust` 1.100.1, `cargo` 1.100.1, `node` 26.14.0, `npm` 12.2.3, `typescript` 7.0.2, `python` 3.14.10, `java` 25.0.5.1+2, `uv` 0.13.13 |
+| languages | `go` 1.27.5, `rust` 1.100.1, `cargo` 1.100.1, `node` 26.14.0, `npm` 12.2.3, `typescript` 7.0.2, `python` 3.14.11, `java` 25.0.5.1+2, `uv` 0.13.17 |
 | history | `atuin` 18.26.0 |
 | editor | `neovim` 0.12.7 |
 | database | `usql` 0.21.6, `iredis` 1.16.1, `pgloader` distro |
@@ -163,6 +182,7 @@ Reviewed repository baselines (`distro` uses signed APT repositories; `standalon
   DOTFILES_REPLACE_BINARIES=gh ./scripts/install.sh --only core --yes
   ```
 - **Offline pin fallback**: Pass `--reviewed-baseline` during upstream discovery outages to install exact repository pins while keeping all checksum and signature checks active.
+- CI checks mapped pins against OSV on every PR and push to `main`. Unresolved High or Critical findings and incomplete lookups fail the check. The [audit policy](docs/handbook.md#pinned-vulnerability-check) explains coverage gaps and time-limited exceptions.
 - **Automated audits**: [Issue #34](https://github.com/Idanbot/.dotfiles/issues/34) stays open as the weekly version, checksum, and OSV CVE dashboard (daily CVE runs publish workflow artifacts). Monthly automation opens one grouped upgrade PR with a heavy install canary and never auto-merges.
 
 See [Preflight Policies](docs/handbook.md#installation-preflight) and [Versions & Supply Chain](docs/handbook.md#versions-and-supply-chain).
@@ -176,6 +196,13 @@ Run tests in disposable Docker containers (never directly on the host):
 ./scripts/ci/docker-suite.sh static
 ./scripts/ci/docker-suite.sh behavior
 ./scripts/ci/docker-suite.sh upgrades
+
+# Check pinned versions against OSV and verify live release downloads
+./scripts/ci/docker-suite.sh advisories
+./scripts/ci/docker-suite.sh release
+
+# Exercise Omarchy CLI installation and preservation in a disposable Arch container
+./scripts/ci/omarchy.sh
 
 # Interactive two-pass full install (defaults to Ubuntu 24.04; check DOTFILES_E2E_STATUS)
 ./scripts/e2e-shell.sh --profile full --platform native --passes 2
@@ -196,7 +223,7 @@ Exit the interactive shell to remove the container; logs and convergence reports
 | [Architecture](docs/architecture.md) | Ownership boundaries, bootstrap flow, state layout, and test tiers |
 | [Reliability](docs/reliability.md) | Invariants, failure injection, convergence, and rollback contracts |
 | [Security Model](docs/security-model.md) | Secret-free boundary, redaction, supply-chain controls, and incident response |
-| [Architecture Decisions](docs/adr/README.md) | Accepted ADRs (`0001`–`0009`) |
+| [Architecture Decisions](docs/adr/README.md) | Accepted ADRs (`0001`–`0010`) |
 | [Tool Inventory](docs/tool-inventory.md) | Generated table of sections, versions, sources, owners, and integrity policies |
 | [Keybindings](docs/keybindings.md) | Generated Zsh, tmux, Neovim, and Kitty shortcuts |
 | [Local Review](docs/local-review.md) | Offline diagnostics, software receipts, and typed setting capture |

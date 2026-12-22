@@ -20,7 +20,24 @@ For supported Ubuntu targets, the bootstrap guarantees:
 - **Verified downloads and explicit ownership** via signed APT keys, checksums, and an ownership ledger.
 - **Idempotent convergence** checked by two-pass Docker E2E (approved updates may still advance later runs).
 
-Explicit non-goals: Arch/macOS support, unattended authentication, secret distribution, GUI validation inside Docker, and autonomous agent commits/merges.
+Generic Arch and macOS installations remain outside the supported profiles. Authentication and secret distribution stay manual.
+
+## Omarchy workstation
+
+Run from a local checkout with `./scripts/install.sh --profile omarchy --print-plan`. Review the package list and helper actions before removing `--print-plan`. The preview runs read-only pacman queries. Add `--yes` for unattended package confirmation. This profile requires a regular user, native x86_64 Arch, system Python, sudo, pacman, and an existing [Omarchy version file and command](https://github.com/basecamp/omarchy/blob/master/bin/omarchy-version) under `$OMARCHY_PATH` or `~/.local/share/omarchy`. Plain Arch, WSL, and Ubuntu selectors fail closed.
+
+| Area | Behavior |
+| --- | --- |
+| Packages | The [registry](../scripts/sections.json) maps Git, curl, GitHub CLI, jq, zoxide, direnv, delta, hyperfine, duf, fzf, fd, ripgrep, bat, eza, btop, lazygit, less, tmux, Neovim and cmp to Arch packages. Active commands are preserved. |
+| Package safety | The installer checks trusted package signatures and requires proposed packages and dependencies to come from `core` or `extra`. It uses [`pacman -S --needed`](https://man.archlinux.org/man/pacman.8.en) and leaves package database refreshes, system upgrades, AUR and repository configuration to the user. If a database is stale or dependencies require upgrades, complete the normal Omarchy update and start a fresh run. |
+| Helpers | The only candidate paths are `~/.local/bin/dot`, `fzf-preview.sh` and `tmux-cheat-sheet` in the same directory. Existing commands, links and modified files are preserved. If Graphviz or another command already owns `dot`, invoke `./dot_local/bin/executable_dot` from the checkout instead. |
+| Desktop | The installer leaves Hyprland, themes, keybindings, login shell, shell startup, histories, SSH, authentication, services, language managers, editor configuration and Chezmoi state alone. The Ubuntu section templates, vendor installers and automatic takeover options are unavailable. |
+
+Run `dot doctor --json` to check command availability and helper ownership. `dot status`, `dot diff`, `dot preflight` and `dot reconcile --dry-run` show pending work. `dot reconcile` reapplies the local profile. `dot sync` fast-forwards a clean checkout under the bootstrap lock. `dot sync --print-plan` stays local. `dot profile` reports the fixed profile.
+
+Use `./scripts/install.sh --profile omarchy --resume` after interruption. The original source and remaining pacman transaction must still match the plan. Review the summary in `~/.local/state/dotfiles/runs/` and `dot logs`. `dot backup verify latest` and `dot restore <id>` cover helper files only. Installed packages stay under pacman control. The Ubuntu instructions below cover additional commands specific to that platform.
+
+`./scripts/ci/omarchy.sh` runs two passes with real signed packages in a disposable Arch container and synthetic Omarchy markers. For desktop acceptance, use a disposable Omarchy VM, compare Hyprland bindings, theme and shell startup before and after both passes, reopen the terminal, run `dot doctor` and verify an existing tmux session and editor settings survive. Container results do not establish that a graphical session works.
 
 ## Quick Start
 
@@ -98,6 +115,10 @@ If namespaces are blocked (e.g., restricted WSL/containers) or a tool needs unmo
 
 `--with` starts from `base` and automatically resolves the `languages` dependency for `ai`, `tmux`, and `media`. `--sections` is exact expert mode without dependency expansion.
 
+Chezmoi uses bootstrap’s private permission mask (077) for apply, diff and verify even when called from a shell with a different umask.
+
+Explicit selectors take precedence over `machine.conf`, then the last installed sections, then first-run defaults. This applies to `dot sync` and the default `dot preflight`. Use `dot sync --print-plan` to preview locally without pulling. A real sync holds the bootstrap lock across the fast-forward and installation. Doctor and reconcile inspect the installed selection even if a new profile is pending.
+
 Standard `cat` and `ls` are never shadowed by aliases. When `kubecolor` is installed, interactive Bash/Zsh alias `kubectl` to `kubecolor` while keeping completions and leaving scripts on plain `kubectl` (`DOTFILES_DISABLE_KUBECOLOR=1` disables the interactive alias).
 
 ## Reliability Model
@@ -168,6 +189,8 @@ When active `uv` cannot resolve the pinned Python, preflight validates a tempora
 ./scripts/install.sh --conflict-policy abort --profile base --yes    # stop on any pending change
 ```
 
+Global `skip` backs up pending destinations and preserves conflicting external trees even with `--yes`. It can still apply clean archives and directories.
+
 Under `backup` in an interactive terminal, the installer snapshots destinations first, displays a bounded redacted diff (`DOTFILES_DIFF_LINES=160` default; internal helper/catalog files prompt for `d` instead of auto-printing), and offers:
 
 - `skip`: keep existing file (external archives with a skipped/merged child stay unchanged as a subtree).
@@ -189,15 +212,23 @@ dot restore <backup-id>
 scripts/reconcile-packages.sh --dry-run
 ```
 
-- **Backups & restore**: Snapshots stay hidden until verified and atomically published (failed copies never replace `latest`). Restore preflights every checksum, ancestor symlink, and file type before writing; removes formerly absent files and empty formerly absent directories (preserving files added later); and clears regular `.zshrc` bytecode caches (preserving symlinked caches with a warning).
-- **Resume**: Validates source fingerprint (ignoring validator caches, failing on unreadable files) and options; changed inputs require a new bootstrap. Re-runs `doctor`, keeps per-attempt summaries under `runs/<id>/attempts/`, and retains the apply backup ID.
-- **Reconciliation**: Uses `scripts/sections.json` and canonical section fingerprints (manifest values, checksums, scripts), respecting saved selection (`--sections` overrides explicitly).
+On an Ubuntu configuration failure, automatic rollback checks each write from
+this attempt against its verified backup and the current destination. Skipped
+paths, later edits, and writes without fresh evidence stay in place. This can
+leave a partial apply. Check the reported backup ID with `dot backup verify <id>`
+and inspect your files before using `dot restore <id>`. That explicit restore
+covers the full snapshot and may overwrite later edits. Set
+`DOTFILES_ROLLBACK_ON_ERROR=0` to disable automatic recovery.
+
+- **Backups & restore**: New snapshots bind the manifest digest and row count to the backup ID. Verification checks every saved payload and rejects extras. Legacy backups warn because missing rows for absent paths and directories are undetectable. These local checks detect corruption, and assume trusted private state. Snapshots stay hidden until verified and atomically published (failed copies never replace `latest`). Restore preflights every checksum, ancestor symlink, and file type before writing; removes formerly absent files and empty formerly absent directories (preserving files added later); and clears regular `.zshrc` bytecode caches (preserving symlinked caches with a warning).
+- **Resume**: The first successful resolution stores a SHA-256 digest of `versions.json` in `plan.json`. Resume rejects changed or missing resolutions and checks exact tool membership and backend decisions before replay. Only failures before resolution can retry discovery. Resume validates the source fingerprint (ignoring validator caches, failing on unreadable files) and options; changed inputs require a new bootstrap. Re-runs `doctor`, keeps per-attempt summaries under `runs/<id>/attempts/`, and retains the apply backup ID.
+- **Reconciliation** records accepted fingerprints only after doctor and the update report succeed and the checkout still matches the run plan. A run with `--no-doctor` leaves the last accepted baseline intact. Use `dot reconcile --dry-run --explain` to see changed input names without writing state. Reconciliation uses `scripts/sections.json` and canonical section fingerprints (manifest values, checksums, scripts), respecting saved selection (`--sections` overrides explicitly).
 - **Locking**: Stateful bootstrap, backup, restore, and reconcile serialize via `~/.local/state/dotfiles/bootstrap.lock`. Fails fast by default; pass `--lock-timeout <seconds>` or `DOTFILES_LOCK_TIMEOUT` to wait. Logging children never hold the lock open.
 - **Staged binary & manager rollback**: Binary/runtime/link publication smoke-tests candidates before switching and restores prior payloads/stamps/ledger entries on failure (or retains a private `records`/`previous`/`stamp` recovery dir). `npm` and `uv` updates lock and roll back per package + bindings + receipts (`uninstall` dry-runs verify identical ownership checks; legacy version-only Python receipts require manual review).
 
 ## Logs and Diagnostics
 
-Private state (`0700` dirs, `0600` files) lives under `~/.local/state/dotfiles/`: `bootstrap.lock`, `logs/bootstrap-<run-id>.{log,jsonl}` (20 retained by default; ANSI-stripped, secret-redacted, JSON-escaped), `runs/<id>/`, `backups/`, and `installed.tsv`. Set `DOTFILES_LOG=0` to disable logging, `DOTFILES_VERBOSE=1` for full `npm`/`uv` output, or `DOTFILES_COLOR=always|never|auto` / `NO_COLOR`.
+Private state (`0700` dirs, `0600` files) lives under `~/.local/state/dotfiles/`: `bootstrap.lock`, `logs/bootstrap-<run-id>.{log,jsonl}` (20 retained by default; ANSI-stripped, secret-redacted, JSON-escaped), `runs/<id>/`, `backups/`, and `installed.tsv`. Set `DOTFILES_LOG=0` to disable the text log. Private structured events and recovery state remain enabled. Set `DOTFILES_VERBOSE=1` for full `npm`/`uv` output, or `DOTFILES_COLOR=always|never|auto` / `NO_COLOR`.
 
 ```bash
 dot status
@@ -205,10 +236,12 @@ dot logs
 dot logs <run-id>
 dot doctor [--sections S | --all | --quick | --json | --strict]
 dot doctor --readiness [--json] [--verify-access]
+dot doctor --ownership [--json]
 ./scripts/doctor.sh --acceptance --sections core,zsh,terminal --json
 ```
 
 - `dot doctor` verifies commands, config, shims, source integrity, permissions, and ledger records (shell syntax is checked even in `--quick`; `--strict` turns warnings into failures). Diagnostics distinguish managed `uv` Python / pinned `uvx` `tmuxp` from `PATH` binaries, read MCP metadata without starting servers, validate OMP plugin trees only for owned installs, and cache VS Code inventories for 5 minutes (`DOTFILES_REFRESH_VSCODE=1` forces refresh).
+- `dot doctor --ownership` rehashes ledger targets, including directories. Missing and changed targets fail. Older installations without valid stamps warn and need manual review. Package manager receipts are skipped. The check never repairs targets or stamps. The tmux check uses a private socket and parses configuration without running plugins.
 - `dot doctor --readiness` emits an offline capability checklist without reading credential contents or running providers; `--verify-access` opts into bounded read-only provider probes (GitHub/AWS/GCP/Azure/K8s; discards raw CLI output, returns 0 for pending optional auth). Default installation `doctor` does not probe GitHub auth.
 
 ## Daily Workflow
@@ -233,6 +266,7 @@ dot backup [list|verify <id>|prune]    list, verify, or prune config backups
 dot restore <id>                       restore a config backup
 dot cache [status|prune [days]]        inspect or prune verified download cache
 dot reconcile                          re-run only changed package sections
+dot reconcile --dry-run --explain      list the inputs that changed for each section
 dot uninstall <tool>                   remove a ledger-owned tool safely
 dot workspace [dir]                    open a tmux agent workspace
 dot-agent-status [flags]               show registered agent CLI readiness
@@ -320,6 +354,31 @@ Plain `ssh`/`scp` on `rpi4`/`t420` run native Access login via [OpenSSH FD passi
 
 HTTPS Git auth uses GitHub CLI for `github.com` and `gist.github.com` (`gh auth login` / `gh auth switch`) and `git-credential-dotfiles` (Windows GCM on WSL when available, otherwise managed Linux GCM) for other hosts.
 
+## Pinned vulnerability check
+
+Run `./scripts/ci/docker-suite.sh advisories` to reproduce the required CI check.
+It sends mapped package coordinates and exact repository versions to OSV.
+It reads no provider inventory, needs no GitHub token and performs no release
+discovery. Review the coverage summary and the individual unmapped entries.
+A successful run covers only the queried pins. Unscored advisories and findings
+below High remain visible for review.
+
+The check blocks any unresolved High or Critical finding, including a newly
+published advisory for an unchanged pin. Failed or incomplete queries, missing
+CVSS support and invalid exceptions also fail CI. Transient request failures get
+two retries. Re-run a failed lookup once OSV is available. For a blocked pin,
+review the fix in [#34](https://github.com/Idanbot/.dotfiles/issues/34), update
+it through the [verified updater](#versions-and-supply-chain) and run the check again.
+
+If a fix has to wait, include a reviewed entry in the JSON array in
+[`scripts/ci/advisory-exceptions.json`](../scripts/ci/advisory-exceptions.json).
+Copy the exact `tool`, `version` and primary `advisory` ID from the blocked row.
+Set `severity` to `high` or `critical` and document the exposure and mitigation in
+`reason`. Set `expires` to a date in the next 30 days using `YYYY-MM-DD`. The
+exception expires at 00:00 UTC on that date. Changing the pin or escalating
+the severity requires fresh review. Remove the entry when the fix lands.
+The daily and weekly audit reports still show excepted findings.
+
 ## Secrets Boundary
 
 SOPS is installed as a utility, but no SOPS/age encryption or identities are configured. Keep SSH/GPG private keys, Git/GCM credentials, cloud credentials/kubeconfigs, `.env`/API tokens, AI session dirs, and any future age keys outside this repo. Future encrypted recovery belongs in a separate opt-in second phase. See [Security Model](security-model.md).
@@ -384,7 +443,7 @@ cloud-context prompt aws --refresh     # bypass 30s AWS account cache after SSO/
 
 | Tier | Trigger | Coverage |
 | --- | --- | --- |
-| Push/PR CI | Every change | Security/static scans, 2 native behavior shards, WSL behavior smoke, selectors, release smoke, Ubuntu 26.04 base + recovery E2E, workspace E2E |
+| Push/PR CI | Every change | OSV check for pinned tools, Arch CLI preservation, security/static scans, 2 native behavior shards, WSL behavior smoke, selectors, release smoke, Ubuntu 26.04 base + recovery E2E, workspace E2E |
 | Extended/heavy Docker E2E | Weekly, manual (`run_heavy_e2e=true`), or grouped-upgrade canary | Two-pass WSL base (24.04/26.04), `failure-resume`, `developer`, `agent`, `cloud`, full WSL, two-pass full native (24.04 & 26.04), rolling perf history |
 | Native ARM64 smoke | Monthly (`8th`) or manual (`ubuntu-24.04-arm`) | Cold Ubuntu 26.04 base + live release binary execution (`chezmoi`, `gh`, `eza`, `sops`, `starship`) |
 | Native Ubuntu VM | Monthly (`15th`) or manual | Ephemeral Ubuntu 24.04 VM + cold Ubuntu 26.04 container: two passes, backup restore, reapply, login shell, Kitty desktop, fontconfig, `ssh-agent.service` |
@@ -399,6 +458,11 @@ cloud-context prompt aws --refresh     # bypass 30s AWS account cache after SSO/
 ./scripts/ci/docker-suite.sh behavior          # unit/fixture contracts + seeded-upgrade migration E2E
 ./scripts/ci/docker-suite.sh upgrades          # release policy, metadata, updater rollback suites
 ./scripts/ci/docker-suite.sh workspace         # synthetic agent tmuxp workspace E2E
+
+# Live OSV, release and Arch checks in disposable containers
+./scripts/ci/docker-suite.sh advisories
+./scripts/ci/docker-suite.sh release
+./scripts/ci/omarchy.sh
 
 # Live E2E wrappers (logs + convergence reports retained under artifacts/)
 ./scripts/ci/e2e.sh base-native

@@ -59,7 +59,23 @@ get_arch() {
   esac
 }
 
+is_omarchy() {
+  local root="${OMARCHY_PATH:-$HOME/.local/share/omarchy}"
+  case "${DOTFILES_WSL:-auto}" in
+    auto | false | 0 | no) ;;
+    *) return 1 ;;
+  esac
+  [[ "$(dotfiles_os_id)" == arch && "$(uname -m)" == x86_64 && -z "${WSL_DISTRO_NAME:-}" &&
+  -s "$root/version" && -x "$root/bin/omarchy-version" ]] &&
+    ! grep -qi microsoft /proc/sys/kernel/osrelease /proc/version 2>/dev/null &&
+    ! is_wsl
+}
+
 get_platform() {
+  if is_omarchy; then
+    printf 'arch-omarchy-native\n'
+    return
+  fi
   if is_wsl; then
     printf '%s-%s-wsl\n' "$(dotfiles_os_id)" "$(dotfiles_os_version)"
   else
@@ -88,6 +104,7 @@ terminal_supports_color() {
 }
 
 assert_supported_platform() {
+  [[ "$(dotfiles_os_id)" != arch ]] || return 1
   [[ "${DOTFILES_ALLOW_UNSUPPORTED:-0}" == "1" ]] && return 0
   [[ "$(dotfiles_os_id)" == "ubuntu" ]] || return 1
   case "$(dotfiles_os_version)" in

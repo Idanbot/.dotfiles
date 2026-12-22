@@ -10,7 +10,12 @@ image="${DOTFILES_CI_IMAGE:-dotfiles-ci-tests}"
 platform=native
 [[ "${DOTFILES_WSL:-false}" != true ]] || platform=wsl-simulated
 runner_args=()
-[[ "${GITHUB_ACTIONS:-false}" != true ]] || runner_args+=(--quiet)
+if [[ "$suite" == advisories ]]; then
+  # OSV queries need only public pin data. Show coverage even on successful runs.
+  unset GITHUB_TOKEN GH_TOKEN
+elif [[ "${GITHUB_ACTIONS:-false}" == true ]]; then
+  runner_args+=(--quiet)
+fi
 network_args=()
 case "$suite" in
   static | behavior | selectors | upgrades | workspace | benchmarks)
@@ -31,7 +36,7 @@ exec docker run --rm \
   "$image" bash -c '
     set -euo pipefail
     git config --global --add safe.directory /dotfiles
-    /dotfiles/scripts/install-chezmoi.sh
+    [[ "$1" == advisories ]] || /dotfiles/scripts/install-chezmoi.sh
     if [[ "$1" == static || "$1" == behavior ]]; then
       /dotfiles/scripts/ci/prepare-validators.sh
     fi

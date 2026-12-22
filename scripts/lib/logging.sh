@@ -46,7 +46,26 @@ json_escape() {
   value=${value//$'\t'/\\t}
   value=${value//$'\v'/\\u000b}
   value=${value//$'\a'/\\u0007}
+  if [[ "$value" == *[[:cntrl:]]* ]]; then
+    local index byte encoded
+    for ((index = 1; index < 32; index++)); do
+      printf -v byte '\\%03o' "$index"
+      printf -v byte '%b' "$byte"
+      printf -v encoded '\\u%04x' "$index"
+      value=${value//"$byte"/"$encoded"}
+    done
+  fi
   printf '%s' "$value"
+}
+
+event_field() {
+  local value="$1"
+  case "${value,,}" in
+    *token* | *password* | *secret* | *api*key* | *authorization* | *bearer* | *$'\033'*)
+      value="$(redact_sensitive_output --strip-ansi <<<"$value")" || return 1
+      ;;
+  esac
+  json_escape "$value"
 }
 
 emit_event() {
@@ -56,11 +75,11 @@ emit_event() {
   umask 077
   mkdir -p "$(dirname "$DOTFILES_EVENT_LOG")"
   printf '{"time":"%s","run_id":"%s","section":"%s","level":"%s","message":"%s"}\n' \
-    "$(json_escape "$(date -u '+%Y-%m-%dT%H:%M:%SZ')")" \
-    "$(json_escape "${DOTFILES_RUN_ID:-unknown}")" \
-    "$(json_escape "${DOTFILES_SECTION:-bootstrap}")" \
-    "$(json_escape "$level")" \
-    "$(json_escape "$*")" >>"$DOTFILES_EVENT_LOG"
+    "$(event_field "$(date -u '+%Y-%m-%dT%H:%M:%SZ')")" \
+    "$(event_field "${DOTFILES_RUN_ID:-unknown}")" \
+    "$(event_field "${DOTFILES_SECTION:-bootstrap}")" \
+    "$(event_field "$level")" \
+    "$(event_field "$*")" >>"$DOTFILES_EVENT_LOG"
   chmod 600 "$DOTFILES_EVENT_LOG"
 }
 

@@ -54,6 +54,59 @@ export MOCK_ERROR=rate
 rm -f "$temporary/count"
 chezmoi_with_retry apply --exclude=scripts --no-tty "$temporary/a file" >/dev/null
 grep -Fxq "$temporary/a file" "$temporary/args"
+
+# Hanging real executables respect DOTFILES_CHEZMOI_TIMEOUT and retry cleanly.
+mkdir -p "$temporary/hang-bin"
+cat >"$temporary/hang-bin/chezmoi" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+count=0
+[[ ! -f "$MOCK_CHEZMOI_ROOT/hang-count" ]] || count="$(<"$MOCK_CHEZMOI_ROOT/hang-count")"
+printf '%s\n' "$((count + 1))" >"$MOCK_CHEZMOI_ROOT/hang-count"
+printf 'partial hang stdout\n'
+exec sleep 5
+SH
+chmod +x "$temporary/hang-bin/chezmoi"
+set +e
+hang_result="$(
+  PATH="$temporary/hang-bin:$PATH" \
+    DOTFILES_CHEZMOI_TIMEOUT=1 \
+    DOTFILES_CHEZMOI_ATTEMPTS=2 \
+    DOTFILES_CHEZMOI_RETRY_DELAY=0 \
+    chezmoi_with_retry status 2>"$temporary/hang-stderr"
+)"
+hang_status=$?
+set -e
+[[ "$hang_status" -eq 124 && -z "$hang_result" ]]
+[[ "$(<"$temporary/hang-count")" == 2 ]]
+grep -Fq 'timed out after 1s' "$temporary/hang-stderr"
+grep -Fq 'retrying in 0s' "$temporary/hang-stderr"
+
+# Stdin is isolated from chezmoi so piped bash -s input cannot be consumed.
+mkdir -p "$temporary/stdin-bin"
+cat >"$temporary/stdin-bin/chezmoi" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+if IFS= read -r leaked; then
+  printf 'LEAK:%s\n' "$leaked"
+  exit 1
+fi
+printf 'ISOLATED\n'
+SH
+chmod +x "$temporary/stdin-bin/chezmoi"
+remaining_stdin=""
+{
+  stdin_out="$(PATH="$temporary/stdin-bin:$PATH" DOTFILES_CHEZMOI_TIMEOUT=0 chezmoi_with_retry status)"
+  IFS= read -r remaining_stdin
+} <<<'caller-script-line'
+[[ "$stdin_out" == ISOLATED && "$remaining_stdin" == caller-script-line ]]
+
+set +e
+DOTFILES_CHEZMOI_TIMEOUT=invalid chezmoi_with_retry status >/dev/null 2>&1
+invalid_timeout_status=$?
+set -e
+[[ "$invalid_timeout_status" -eq 2 ]]
+
 /usr/bin/python3 - "$DOTFILES_DIR/.chezmoiexternal.yaml" <<'PY'
 import sys
 import yaml

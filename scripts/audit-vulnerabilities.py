@@ -2,11 +2,13 @@
 """Audit repository-pinned versions against OSV without installing packages."""
 
 import argparse
+from datetime import date, datetime, timezone
 import json
 import os
 from pathlib import Path
 import re
 import sys
+import time
 import urllib.error
 import urllib.request
 
@@ -142,16 +144,25 @@ def coordinate(ident, pin, meta):
     return coords[0] if coords else None
 
 
+def request_json(request):
+    osv = request.full_url.startswith("https://api.osv.dev/")
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(request, timeout=30) as response:
+                return json.loads(response.read())
+        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+            transient = (not isinstance(exc, json.JSONDecodeError)
+                         and getattr(exc, "code", None) in (None, 408, 429, 500, 502, 503, 504))
+            if not osv or not transient or attempt == 2:
+                raise RuntimeError(
+                    f"Audit request failed ({type(exc).__name__}). Retry the audit.") from None
+            time.sleep(2 ** attempt)
+
+
 def post_json(url, payload):
-    request = urllib.request.Request(
+    return request_json(urllib.request.Request(
         url, data=json.dumps(payload).encode(),
-        headers={"Content-Type": "application/json"})
-    try:
-        with urllib.request.urlopen(request, timeout=30) as response:
-            return json.loads(response.read())
-    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
-        raise RuntimeError(
-            f"OSV request failed ({type(exc).__name__}); retry the audit") from None
+        headers={"Content-Type": "application/json"}))
 
 
 def get_json(url):
@@ -159,13 +170,7 @@ def get_json(url):
     token = os.environ.get("GITHUB_TOKEN", "")
     if url.startswith("https://api.github.com/") and token:
         headers["Authorization"] = f"Bearer {token}"
-    try:
-        request = urllib.request.Request(url, headers=headers)
-        with urllib.request.urlopen(request, timeout=30) as response:
-            return json.loads(response.read())
-    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
-        raise RuntimeError(
-            f"OSV request failed ({type(exc).__name__}); retry the audit") from None
+    return request_json(urllib.request.Request(url, headers=headers))
 
 
 stable_version = releases.stable
@@ -335,7 +340,7 @@ def merge_advisories(records):
     return merged
 
 
-def audit(root, request=post_json, fetch=get_json, resolve_candidates=upgrade_candidates):
+def audit(root, request=post_json, fetch=get_json, resolve_candidates=upgrade_candidates, *, recommend=True):
     scanned, skipped = load_pins(root)
     query_packages = {}
     for entry in scanned:
@@ -368,12 +373,13 @@ def audit(root, request=post_json, fetch=get_json, resolve_candidates=upgrade_ca
                                  "vulnerability": vuln,
                                  "fixed": fixed_versions(vuln),
                                  "severity": severity(vuln)})
-    advice = candidate_advice(root, scanned, findings, request, fetch, resolve_candidates,
-                              vulnerability_cache)
-    for finding in findings:
-        finding["recommendation"] = advice.get(
-            finding["coordinate"],
-            "WARNING: no newer candidate with lower known OSV severity was established")
+    if recommend:
+        advice = candidate_advice(root, scanned, findings, request, fetch, resolve_candidates,
+                                  vulnerability_cache)
+        for finding in findings:
+            finding["recommendation"] = advice.get(
+                finding["coordinate"],
+                "WARNING: no newer candidate with lower known OSV severity was established")
     findings.sort(key=lambda item: (
         {"critical": 0, "high": 1, "moderate": 2, "medium": 2,
          "low": 3}.get(item["severity"], 4),
@@ -540,13 +546,79 @@ def markdown(scanned, skipped, findings, upgrade_url):
     return "\n".join(lines)
 
 
+def gate_exceptions(root, scanned):
+    """An exception cannot carry over to another tool, version or severity."""
+    entries = json.loads((root / "scripts/ci/advisory-exceptions.json").read_text())
+    if not isinstance(entries, list):
+        raise ValueError("Expected an array of advisory exceptions")
+    today = datetime.now(timezone.utc).date()
+    pins = {(entry["id"], entry["pin"]) for entry in scanned}
+    rules = {}
+    fields = {"tool", "version", "advisory", "severity", "reason", "expires"}
+    for index, entry in enumerate(entries, 1):
+        label = f"Exception {index}"
+        if (not isinstance(entry, dict) or set(entry) != fields
+                or any(not isinstance(value, str) or not value.strip() for value in entry.values())):
+            raise ValueError(f"{label} requires exact fields and a reason")
+        if (entry["tool"], entry["version"]) not in pins or entry["severity"] not in ("high", "critical"):
+            raise ValueError(f"{label} must match a mapped pin and specify high or critical")
+        validate_advisory_id(entry["advisory"])
+        expires = date.fromisoformat(entry["expires"])
+        if expires.isoformat() != entry["expires"] or not 1 <= (expires - today).days <= 30:
+            raise ValueError(f"{label} must expire in the next 30 days (YYYY-MM-DD UTC)")
+        key = (entry["tool"], entry["version"], entry["advisory"], entry["severity"])
+        if key in rules:
+            raise ValueError(f"{label} duplicates another exception")
+        rules[key] = expires
+    return rules
+
+
+def gate(root):
+    """Check exact pins only, with no upstream version discovery or remediation queries."""
+    if None in (CVSS2, CVSS3, CVSS4):
+        raise RuntimeError("The required CVSS scorers are unavailable")
+    scanned, skipped, findings = audit(root, recommend=False)
+    if not scanned:
+        raise RuntimeError("No mapped pins to audit")
+    rules = gate_exceptions(root, scanned)
+    unscored = sum(f["severity"] == "unspecified" for f in findings)
+    lines = [f"OSV coverage | {len(scanned)} mapped | {len(skipped)} unmapped | {unscored} unscored"]
+    blocked = False
+    for finding in findings:
+        level = finding["severity"]
+        ident = finding["vulnerability"]["id"]
+        label = f"{finding['id']}@{finding['pin']} {ident}"
+        expiry = rules.get((finding["id"], finding["pin"], ident, level))
+        if expiry:
+            lines.append(f"EXCEPTED {level} {label} until {expiry} UTC")
+        elif level in ("high", "critical"):
+            blocked = True
+            lines.append(f"BLOCK {level} {label}")
+        else:
+            lines.append(f"REVIEW {level} {label}")
+    lines.extend(f"UNMAPPED {tool} ({reason})" for tool, reason in skipped)
+    return int(blocked), "\n".join(lines) + "\n"
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", type=Path, default=ROOT)
     parser.add_argument("--output", type=Path)
+    parser.add_argument("--gate", action="store_true",
+                        help="Reject unresolved high or critical findings without release discovery")
     parser.add_argument("--upgrade-report-url", default=
                         "https://github.com/Idanbot/.dotfiles/issues/34")
     args = parser.parse_args()
+    if args.gate:
+        try:
+            status, report = gate(args.source)
+        except (RuntimeError, ValueError, OSError) as error:
+            print(f"Pinned audit incomplete. {error}", file=sys.stderr)
+            return 2
+        if args.output:
+            args.output.write_text(report)
+        print(report, end="")
+        return status
     scanned, skipped, findings = audit(args.source)
     report = markdown(scanned, skipped, findings, args.upgrade_report_url)
     if args.output:
@@ -561,4 +633,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

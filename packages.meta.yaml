@@ -628,14 +628,14 @@ ai_tools:
     url: https://releases.openai.com/codex/install.sh
     binary: codex
     integrity: pinned-sha256
-    sha256: 58a00f6540fe1abc76766e329ae799172836af75c1766e30e9dcc6c22f20ba99
+    sha256: a1b306ce2341477eb7d1394055936020e2e1e2889ef02381b2265b57b37b991d
   antigravity_cli:
     source: install_script
     owner: vendor-installer
     url: https://antigravity.google/cli/install.sh
     binary: agy
     integrity: pinned-sha256
-    sha256: 62966c07365423bd4dc209355060744058fb30d60f5323e2d360e39de64e5042
+    sha256: 588bcc376fb7c3ba60f3720bccb3c431644e1e19aebffb32db2be857dcbd15d5
   opencode:
     source: npm
     owner: npm

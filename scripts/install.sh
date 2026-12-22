@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Reliable bootstrap for Ubuntu 24.04 and 26.04, native or WSL.
+# Ubuntu native/WSL bootstrap and explicit Omarchy and Termux profiles.
 # shellcheck disable=SC2317
 
 set -Eeuo pipefail
@@ -219,6 +219,10 @@ Ubuntu profiles and selectors (24.04 or 26.04 LTS; release detected automaticall
   --menu                    Force the interactive selector
   -y, --yes                 Accept defaults and never prompt
 
+Omarchy (native x86_64 Arch workstation, local checkout):
+  --profile omarchy         Install compatible CLI tools with pacman and keep desktop defaults
+  --profile omarchy --print-plan  Preview missing packages and protected helpers
+
 Termux (local checkout, no Ubuntu setup):
   --profile termux          Deploy SSH aliases without installing packages
   --profile termux --print  Preview SSH config without writing files
@@ -423,7 +427,7 @@ load_machine_profile() {
       profile)
         [[ "$value" =~ ^[a-z0-9_-]+$ ]] || {
           printf 'Invalid profile in %s\n' "$config" >&2
-          return 1
+          exit 2
         }
         select_profile "$value"
         return 0
@@ -431,6 +435,22 @@ load_machine_profile() {
     esac
   done <"$config"
   return 1
+}
+
+load_installed_selection() {
+  local saved="$STATE_ROOT/selected-sections" sections name
+  [[ -f "$saved" ]] || return 1
+  sections="$(<"$saved")"
+  parse_csv_sections "$sections" SELECTED_SECTIONS
+  PROFILE_NAME=custom
+  SELECTION_MODE=custom
+  for name in "${!BUILTIN_PROFILES[@]}"; do
+    if [[ "${BUILTIN_PROFILES[$name]}" == "$sections" ]]; then
+      PROFILE_NAME="$name"
+      SELECTION_MODE=profile
+      break
+    fi
+  done
 }
 
 resolve_selection() {
@@ -441,7 +461,7 @@ resolve_selection() {
       select_profile base
     elif [[ ${#WITHOUT_SECTIONS[@]} -gt 0 ]]; then
       select_profile full
-    elif load_machine_profile; then
+    elif load_machine_profile || load_installed_selection; then
       :
     elif [[ "$AUTO_APPROVE" == false ]] && interactive_tty_available; then
       show_menu
@@ -464,6 +484,7 @@ print_options() {
     printf '  %-10s %s\n' "$profile" "$(profile_sections "$profile")"
   done
   printf 'All sections: %s\n' "$(join_by_comma "${SECTION_ORDER[@]}")"
+  printf '\nOmarchy workstation (local checkout only): --profile omarchy --print-plan\n'
   printf '\nTermux profile (local checkout only):\n'
   printf '  %-10s %s\n' termux 'SSH config only; use --profile termux --print to preview'
 }
@@ -652,7 +673,18 @@ fi
 for ((selection_index = 0; selection_index < ${#SELECTION_ACTIONS[@]}; selection_index += 2)); do
   selection_value="${SELECTION_ACTIONS[$((selection_index + 1))]}"
   case "${SELECTION_ACTIONS[$selection_index]}" in
-    profile) select_profile "$selection_value" ;;
+    profile)
+      if [[ "$selection_value" == omarchy ]]; then
+        PROFILE_NAME=omarchy
+        SELECTION_MODE=profile
+        if ((${#SELECTION_ACTIONS[@]} != 2)) || [[ -n "$ONLY_SECTION" ]]; then
+          printf 'Omarchy requires a standalone profile selection\n' >&2
+          exit 2
+        fi
+      else
+        select_profile "$selection_value"
+      fi
+      ;;
     with) parse_csv_sections "$selection_value" WITH_SECTIONS ;;
     without) parse_csv_sections "$selection_value" WITHOUT_SECTIONS ;;
     sections)
@@ -713,7 +745,13 @@ if [[ -n "$RESUME_REQUEST" ]]; then
   if [[ -f "$STATE_ROOT/runs/$RESOLVED_RESUME_ID/sections" ]]; then
     SELECTED_SECTIONS=()
     parse_csv_sections "$(<"$STATE_ROOT/runs/$RESOLVED_RESUME_ID/sections")" SELECTED_SECTIONS
-    PROFILE_NAME="$(<"$STATE_ROOT/runs/$RESOLVED_RESUME_ID/profile")"
+    saved_profile="$(<"$STATE_ROOT/runs/$RESOLVED_RESUME_ID/profile")"
+    if [[ "$PROFILE_NAME" != "$saved_profile" && ("$PROFILE_NAME" == omarchy ||
+      ("$saved_profile" == omarchy && -n "$SELECTION_MODE")) ]]; then
+      printf 'Cannot change platforms while resuming\n' >&2
+      exit 2
+    fi
+    PROFILE_NAME="$saved_profile"
     SELECTION_MODE=resume
   fi
   if [[ -f "$STATE_ROOT/runs/$RESOLVED_RESUME_ID/plan.json" ]]; then
@@ -746,7 +784,31 @@ if [[ -n "$RESUME_REQUEST" ]]; then
   fi
 fi
 
-resolve_selection
+if [[ "$PROFILE_NAME" == omarchy ]]; then
+  if [[ -z "$LOCAL_SOURCE" || ! -f "$LOCAL_SOURCE/scripts/omarchy.sh" ]]; then
+    printf 'Omarchy requires a local checkout. See README.md.\n' >&2
+    exit 2
+  fi
+  if [[ "$MENU_REQUESTED" == true || "$REVIEWED_BASELINE" == true || "$RUN_DOCTOR" != true ||
+    "$CONFLICT_POLICY_SET" == true || -n "$ONLY_SECTION" || ${#SELECTION_ACTIONS[@]} -gt 2 ]]; then
+    printf 'Omarchy uses a fixed tool selection, preservation policy and mandatory doctor\n' >&2
+    exit 2
+  fi
+  CHEZMOI_SOURCE="$(cd "$LOCAL_SOURCE" && pwd -P)"
+  # shellcheck source=scripts/omarchy.sh
+  source "$CHEZMOI_SOURCE/scripts/omarchy.sh"
+  omarchy_require_host
+  DOTFILES_CONFLICT_POLICY=preserve
+  section_list="$(omarchy_policy sections)"
+  IFS=, read -ra SELECTED_SECTIONS <<<"$section_list"
+  if [[ "$PRINT_PLAN" == true ]]; then
+    print_plan
+    omarchy_preview
+    exit 0
+  fi
+else
+  resolve_selection
+fi
 if [[ -n "$ONLY_SECTION" ]]; then
   SELECTED_SECTIONS=("$ONLY_SECTION")
 fi
@@ -765,6 +827,10 @@ assert_supported_platform_early() {
     (
       # shellcheck source=scripts/environment.sh
       source "$LOCAL_SOURCE/scripts/environment.sh"
+      if [[ "$(dotfiles_os_id)" == arch ]]; then
+        printf 'Unsupported platform for Ubuntu profiles. On an existing Omarchy workstation use --profile omarchy.\n' >&2
+        return 1
+      fi
       if ! assert_supported_platform; then
         printf 'Unsupported platform %s; use Ubuntu 24.04 or 26.04 (native or WSL)\n' \
           "$(get_platform)" >&2
@@ -773,7 +839,6 @@ assert_supported_platform_early() {
     )
     return $?
   fi
-  [[ "${DOTFILES_ALLOW_UNSUPPORTED:-0}" == "1" ]] && return 0
   if [[ -r "$release_file" ]]; then
     os_id="$(
       # shellcheck source=/dev/null
@@ -786,6 +851,13 @@ assert_supported_platform_early() {
       printf '%s\n' "${VERSION_ID:-unknown}"
     )"
   fi
+  if [[ "$os_id" == arch ]]; then
+    printf 'Unsupported platform for Ubuntu profiles. Omarchy requires --profile omarchy from a local checkout.\n' >&2
+    return 1
+  fi
+  if [[ "${DOTFILES_ALLOW_UNSUPPORTED:-0}" == 1 ]]; then
+    return 0
+  fi
   if [[ "$os_id" == ubuntu && ("$os_ver" == 24.04 || "$os_ver" == 26.04) ]]; then
     return 0
   fi
@@ -794,13 +866,19 @@ assert_supported_platform_early() {
   return 1
 }
 
-assert_supported_platform_early || exit 1
+[[ "$PROFILE_NAME" == omarchy ]] || assert_supported_platform_early || exit 1
 
 acquire_bootstrap_lock() {
   local lock_file="$STATE_ROOT/bootstrap.lock" token deadline reason
+  local inherited="${DOTFILES_SYNC_LOCK_FD:-}"
+  unset DOTFILES_SYNC_LOCK_FD
   umask 077
   mkdir -p "$STATE_ROOT"
   chmod 700 "$STATE_ROOT"
+  if [[ -n "$inherited" ]] && ! [[ "$inherited" =~ ^[1-9][0-9]+$ && "/proc/$BASHPID/fd/$inherited" -ef "$lock_file" ]]; then
+    printf 'Invalid sync lock handoff\n' >&2
+    return 1
+  fi
   command -v flock >/dev/null 2>&1 || {
     printf 'Required command not found: flock\n' >&2
     return 1
@@ -819,7 +897,12 @@ acquire_bootstrap_lock() {
   (
     exec 7<"$LOCK_RELEASE_FIFO"
     exec 8>&-
-    exec 9>>"$lock_file"
+    if [[ -n "$inherited" ]]; then
+      exec 9>&"$inherited"
+      exec {inherited}>&-
+    else
+      exec 9>>"$lock_file"
+    fi
     chmod 600 "$lock_file"
     if [[ "$DOTFILES_LOCK_TIMEOUT" == 0 ]]; then
       if ! flock -n 9; then
@@ -835,6 +918,7 @@ acquire_bootstrap_lock() {
     exec cat <&7 >/dev/null
   ) &
   LOCK_HELPER_PID=$!
+  if [[ -n "$inherited" ]]; then exec {inherited}>&-; fi
 
   deadline=$((SECONDS + DOTFILES_LOCK_TIMEOUT + 5))
   while ((SECONDS <= deadline)); do
@@ -912,8 +996,8 @@ else
     fi
     sed -u -E \
       -e "$ansi_expr" \
-      -e 's/((token|password|secret|api[_-]?key)[[:space:]]*[=:][[:space:]]*)[^[:space:]]+/\1[REDACTED]/Ig' \
-      -e 's/((authorization)[[:space:]]*[=:][[:space:]]*(bearer[[:space:]]+)?)[^[:space:]]+/\1[REDACTED]/Ig' \
+      -e 's/((token|password|secret|api[_-]?key)["\x27]?[[:space:]]*[=:][[:space:]]*)("[^"]*"|\x27[^\x27]*\x27|[^[:space:]]+)/\1[REDACTED]/Ig' \
+      -e 's/((authorization)["\x27]?[[:space:]]*[=:][[:space:]]*["\x27]?((bearer|basic)[[:space:]]+)?)[^[:space:]]+/\1[REDACTED]/Ig' \
       -e 's/(bearer[[:space:]]+)[^[:space:]]+/\1[REDACTED]/Ig'
   }
 fi
@@ -968,18 +1052,37 @@ json_escape() {
   value=${value//$'\t'/\\t}
   value=${value//$'\v'/\\u000b}
   value=${value//$'\a'/\\u0007}
+  if [[ "$value" == *[[:cntrl:]]* ]]; then
+    local index byte encoded
+    for ((index = 1; index < 32; index++)); do
+      printf -v byte '\\%03o' "$index"
+      printf -v byte '%b' "$byte"
+      printf -v encoded '\\u%04x' "$index"
+      value=${value//"$byte"/"$encoded"}
+    done
+  fi
   printf '%s' "$value"
+}
+
+event_field() {
+  local value="$1"
+  case "${value,,}" in
+    *token* | *password* | *secret* | *api*key* | *authorization* | *bearer* | *$'\033'*)
+      value="$(redact_sensitive_output --strip-ansi <<<"$value")" || return 1
+      ;;
+  esac
+  json_escape "$value"
 }
 
 write_event() {
   local level="$1"
   shift
   printf '{"time":"%s","run_id":"%s","section":"%s","level":"%s","message":"%s"}\n' \
-    "$(json_escape "$(date -u '+%Y-%m-%dT%H:%M:%SZ')")" \
-    "$(json_escape "$DOTFILES_RUN_ID")" \
-    "$(json_escape "$CURRENT_STAGE")" \
-    "$(json_escape "$level")" \
-    "$(json_escape "$*")" >>"$EVENT_LOG"
+    "$(event_field "$(date -u '+%Y-%m-%dT%H:%M:%SZ')")" \
+    "$(event_field "$DOTFILES_RUN_ID")" \
+    "$(event_field "$CURRENT_STAGE")" \
+    "$(event_field "$level")" \
+    "$(event_field "$*")" >>"$EVENT_LOG"
 }
 
 on_error() {
@@ -1078,6 +1181,7 @@ run_stage() {
   total=$((${#SELECTED_SECTIONS[@]} + 4))
   [[ -n "$ONLY_SECTION" ]] || total=$((total + 1))
   [[ "$RUN_DOCTOR" != true ]] || total=$((total + 1))
+  [[ "${PROFILE_NAME:-}" != omarchy ]] || total=4
   log_step "[$STAGE_NUMBER/$total] $stage"
   write_event start "stage started"
   if stage_injection_matches before; then
@@ -1116,9 +1220,14 @@ install_chezmoi_fallback() {
   fi
   (
     local arch asset base tmp expected dest digest stamp stamp_dir
-    local ledger="$state_root/installed.tsv" ledger_tmp="" stamp_tmp="" ledger_fd
+    local ledger="$state_root/installed.tsv" ledger_tmp="" stamp_tmp="" ledger_fd staged=""
+    dest="$HOME/.local/bin/chezmoi"
+    if [[ -e "$dest" || -L "$dest" || "$(realpath -m -- "$(dirname "$dest")")" != "$HOME/.local/bin" ]]; then
+      log_error "Preserving existing or redirected $dest. Review it and PATH before retrying."
+      exit 1
+    fi
     tmp="$(mktemp -d)" || exit 1
-    trap 'rm -rf -- "$tmp"; rm -f -- "${ledger_tmp:-}" "${stamp_tmp:-}"' EXIT
+    trap 'rm -rf -- "$tmp"; rm -f -- "${ledger_tmp:-}" "${stamp_tmp:-}" "${staged:-}"' EXIT
     arch="$(uname -m)"
     case "$arch" in
       x86_64) arch=amd64 ;;
@@ -1137,8 +1246,13 @@ install_chezmoi_fallback() {
     printf '%s  %s\n' "$expected" "$tmp/$asset" | sha256sum -c - || exit 1
     tar -xzf "$tmp/$asset" -C "$tmp" chezmoi || exit 1
     mkdir -p "$HOME/.local/bin" || exit 1
-    dest="$HOME/.local/bin/chezmoi"
-    install -m 0755 "$tmp/chezmoi" "$dest" || exit 1
+    [[ "$(realpath -e -- "$HOME/.local/bin")" == "$HOME/.local/bin" ]] || exit 1
+    staged="$(mktemp "$HOME/.local/bin/.chezmoi.XXXXXXXX")" || exit 1
+    install -m 0755 "$tmp/chezmoi" "$staged" || exit 1
+    timeout 10 "$staged" --version >/dev/null || exit 1
+    # Atomic no-replace publication, including if a destination appeared in flight.
+    [[ "$(realpath -e -- "$HOME/.local/bin")" == "$HOME/.local/bin" ]] || exit 1
+    ln -T -- "$staged" "$dest" || exit 1
 
     # Record ownership stamp and ledger entry atomically matching scripts/lib/ownership.sh.
     umask 077
@@ -1147,6 +1261,7 @@ install_chezmoi_fallback() {
     exec {ledger_fd}>"$state_root/ledger.lock" || exit 1
     chmod 600 "$state_root/ledger.lock" || exit 1
     flock -x "$ledger_fd" || exit 1
+    [[ ! -L "$dest" && "$dest" -ef "$staged" ]] || exit 1
     digest="$({
       stat -c '%a' "$dest"
       sha256sum <"$dest"
@@ -1224,15 +1339,19 @@ prepare_run_plan() {
   local -a args=()
   local template_data
   source "$CHEZMOI_SOURCE/scripts/environment.sh"
-  template_data="$(chezmoi execute-template --source="$CHEZMOI_SOURCE" \
-    '{{ dict "name" .name "email" .email "sessionizer_dirs" .sessionizer_dirs "is_wsl" .is_wsl "is_native" .is_native | toJson }}')"
+  if [[ "$PROFILE_NAME" == omarchy ]]; then
+    template_data='{}'
+  else
+    template_data="$(chezmoi execute-template --source="$CHEZMOI_SOURCE" \
+      '{{ dict "name" .name "email" .email "sessionizer_dirs" .sessionizer_dirs "is_wsl" .is_wsl "is_native" .is_native | toJson }}')"
+  fi
   if [[ -n "$RESUME_REQUEST" ]]; then
     args+=(--resume)
     if [[ ! -f "$RUN_DIR/plan.json" && ! -f "$CHECKPOINT_DIR/source.done" ]]; then
       args+=(--allow-initial)
     fi
   fi
-  /usr/bin/python3 "$CHEZMOI_SOURCE/scripts/run-plan.py" prepare \
+  /usr/bin/python3 -B "$CHEZMOI_SOURCE/scripts/run-plan.py" prepare \
     --run-dir "$RUN_DIR" --source "$CHEZMOI_SOURCE" \
     --sections "$(join_by_comma "${SELECTED_SECTIONS[@]}")" \
     --profile "$PROFILE_NAME" --conflict-policy "$DOTFILES_CONFLICT_POLICY" \
@@ -1260,18 +1379,18 @@ stage_source() {
       return 1
     }
     log_info "Using local source: $LOCAL_SOURCE"
-    chezmoi init --source="$LOCAL_SOURCE" "${CHEZMOI_INIT_ARGS[@]}"
+    chezmoi init --no-tty --source="$LOCAL_SOURCE" "${CHEZMOI_INIT_ARGS[@]}"
     CHEZMOI_SOURCE="$LOCAL_SOURCE"
   else
     source_path="$(chezmoi source-path 2>/dev/null || true)"
     if [[ -n "$source_path" && -d "$source_path/.git" ]]; then
       log_info "Updating existing source: $source_path"
       git -C "$source_path" pull --ff-only
-      chezmoi init --source="$source_path" "${CHEZMOI_INIT_ARGS[@]}"
+      chezmoi init --no-tty --source="$source_path" "${CHEZMOI_INIT_ARGS[@]}"
       CHEZMOI_SOURCE="$source_path"
     else
       log_info "Cloning source over HTTPS: $DOTFILES_REPO_URL"
-      chezmoi init "$DOTFILES_REPO_URL" "${CHEZMOI_INIT_ARGS[@]}"
+      chezmoi init --no-tty "$DOTFILES_REPO_URL" "${CHEZMOI_INIT_ARGS[@]}"
       CHEZMOI_SOURCE="$(chezmoi source-path)"
     fi
   fi
@@ -1293,7 +1412,7 @@ stage_source() {
 
 collect_chezmoi_status() {
   local status
-  if ! status="$(chezmoi_with_retry status --source="$CHEZMOI_SOURCE" --exclude=scripts)"; then
+  if ! status="$(chezmoi_with_retry status --source="$CHEZMOI_SOURCE" --exclude=scripts --no-tty)"; then
     log_error "Unable to calculate chezmoi status from $CHEZMOI_SOURCE"
     return 1
   fi
@@ -1302,6 +1421,7 @@ collect_chezmoi_status() {
 
 print_dry_run_summary() {
   local total
+  log_info "Checking chezmoi status and external archives"
   collect_chezmoi_status
   if [[ -z "$CHEZMOI_STATUS_OUTPUT" ]]; then
     log_info "Chezmoi dry run: no config changes pending"
@@ -1341,15 +1461,12 @@ ensure_managed_entrypoint() {
 }
 
 stage_apply() {
-  local status_file backup_output
+  local status_file backup_output rollback_dir=""
   print_dry_run_summary
   if [[ -n "$CHEZMOI_STATUS_OUTPUT" ]]; then
     case "$DOTFILES_CONFLICT_POLICY" in
       skip)
-        log_warn "Conflict policy is skip; preserving current destination files"
-        log_info "Applying verified externals without overwriting managed config"
-        chezmoi_with_retry apply --source="$CHEZMOI_SOURCE" --include=dirs,externals --force --no-tty
-        return 0
+        log_warn "Conflict policy is skip; preserving existing files and conflicting external trees"
         ;;
       abort)
         log_error "Pending chezmoi changes found and conflict policy is abort"
@@ -1361,7 +1478,7 @@ stage_apply() {
     status_file="$RUN_DIR/chezmoi-status.txt"
     printf '%s\n' "$CHEZMOI_STATUS_OUTPUT" >"$status_file"
     chmod 600 "$status_file"
-    backup_output="$($CHEZMOI_SOURCE/scripts/backup.sh create --status-file "$status_file" --run-id "$DOTFILES_RUN_ID")"
+    backup_output="$("$CHEZMOI_SOURCE/scripts/backup.sh" create --status-file "$status_file" --run-id "$DOTFILES_RUN_ID")"
     BACKUP_ID="$(sed -n 's/^backup_id=//p' <<<"$backup_output" | tail -1)"
     [[ -n "$BACKUP_ID" ]] || {
       log_error "Backup did not return an identifier"
@@ -1370,18 +1487,28 @@ stage_apply() {
     log_success "Backed up pending destinations as $BACKUP_ID"
     printf '%s\n' "$BACKUP_ID" >"$RUN_DIR/backup-id"
     chmod 600 "$RUN_DIR/backup-id"
+    if [[ "$DOTFILES_ROLLBACK_ON_ERROR" == 1 ]]; then
+      # Never reuse a previous attempt's writes or backup on resume.
+      rollback_dir="$(mktemp -d "$RUN_DIR/.rollback.XXXXXX")" || return 1
+    fi
   else
     log_info "Applying managed config and verified externals to confirm convergence"
   fi
 
   log_info "Applying dotfiles with scripts delegated to the observable orchestrator"
   if ! dotfiles_apply_selected_conflicts; then
-    if [[ "$DOTFILES_ROLLBACK_ON_ERROR" == 1 && -n "$BACKUP_ID" ]]; then
-      log_warn "Chezmoi apply failed; restoring backup $BACKUP_ID"
-      "$CHEZMOI_SOURCE/scripts/backup.sh" restore "$BACKUP_ID" --force
+    if [[ -n "$rollback_dir" ]]; then
+      if [[ -s "$rollback_dir/writes.json" ]]; then
+        "$CHEZMOI_SOURCE/scripts/backup.sh" rollback "$BACKUP_ID" "$rollback_dir" ||
+          log_warn "Automatic rollback incomplete"
+      fi
+      log_warn "Apply failed. Review preserved destinations and backup $BACKUP_ID before manual restore"
+      rm -rf -- "$rollback_dir"
     fi
     return 1
   fi
+  [[ -z "$rollback_dir" ]] || rm -rf -- "$rollback_dir"
+  [[ "$DOTFILES_CONFLICT_POLICY" != skip ]] || return 0
   ensure_managed_entrypoint dot
   ensure_managed_entrypoint dot-privacy
 }
@@ -1405,8 +1532,6 @@ run_install_section() {
       DOTFILES_EVENT_LOG="$EVENT_LOG" \
       DOTFILES_COLOR_ACTIVE="$DOTFILES_COLOR_ACTIVE" \
       bash
-
-  /usr/bin/python3 "$CHEZMOI_SOURCE/scripts/section-state.py" --source "$CHEZMOI_SOURCE" --state "$STATE_ROOT" record "$section"
 }
 
 stage_doctor() {
@@ -1437,7 +1562,7 @@ stage_preflight() {
   [[ -z "$RESUME_REQUEST" ]] || args+=(--resume)
   /usr/bin/python3 "$CHEZMOI_SOURCE/scripts/install-policy.py" preflight \
     --source "$CHEZMOI_SOURCE" --sections "$selected" \
-    --plan "$DOTFILES_VERSION_PLAN" "${args[@]}"
+    --plan "$DOTFILES_VERSION_PLAN" --run-plan "$RUN_DIR/plan.json" "${args[@]}"
   if [[ ",$selected," == *,languages,* ]]; then
     DOTFILES_SOURCE_DIR="$CHEZMOI_SOURCE" bash "$CHEZMOI_SOURCE/scripts/python-installer.sh" --check
   fi
@@ -1474,6 +1599,21 @@ log_info "Sections: $(join_by_comma "${SELECTED_SECTIONS[@]}")"
 log_info "Conflict policy: $DOTFILES_CONFLICT_POLICY"
 log_info "Log: $LOG_FILE"
 
+if [[ "$PROFILE_NAME" == omarchy ]]; then
+  printf '%s\n' "$CHEZMOI_SOURCE" >"$RUN_DIR/source"
+  run_stage preflight prepare_run_plan
+  run_stage packages omarchy_packages
+  run_stage apply omarchy_helpers
+  run_stage doctor omarchy_doctor
+  write_run_summary success
+  printf '%s\n' "$CHEZMOI_SOURCE" >"$STATE_ROOT/omarchy"
+  rm -f "$STATE_ROOT/runs/latest"
+  log_success "Omarchy CLI tools ready. Desktop and shell settings preserved."
+  log_info "Run summary: $RUN_DIR/summary.json"
+  print_run_log_paths
+  exit 0
+fi
+
 run_stage prerequisites stage_prerequisites
 run_stage source stage_source
 if [[ "$RUN_PLAN_PREPARED" != true ]]; then
@@ -1506,8 +1646,12 @@ if [[ "$RUN_DOCTOR" == true ]]; then
 fi
 
 run_stage update-report /usr/bin/python3 "$CHEZMOI_SOURCE/scripts/install-policy.py" report \
-  --plan "$DOTFILES_VERSION_PLAN"
+  --plan "$DOTFILES_VERSION_PLAN" --run-plan "$RUN_DIR/plan.json"
 
+if [[ "$RUN_DOCTOR" == true ]]; then
+  /usr/bin/python3 "$CHEZMOI_SOURCE/scripts/section-state.py" --source "$CHEZMOI_SOURCE" \
+    --state "$STATE_ROOT" --run-dir "$RUN_DIR" accept
+fi
 write_run_summary success
 if [[ -z "$ONLY_SECTION" ]]; then
   printf '%s\n' "$(join_by_comma "${SELECTED_SECTIONS[@]}")" >"$STATE_ROOT/selected-sections"

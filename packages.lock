@@ -2,8 +2,8 @@
 # Regenerate with: ./scripts/generate-package-lock.sh
 
 generated_from:
-  packages: a9766973a49b0294df38c5518a8a1482efe99c1eca1ecb32dad3e368f58c4dd7
-  metadata: ecd96a4b6271ef2e5de8f6fd8fb9e140bc7b2f5d7ffd3fc78d089d9cb11b0834
+  packages: 9d7e9edd4283a1f331b8b2869fde68a4ba642fec537c2e3024e2deb6b9fa6d3d
+  metadata: 073b2cd7a4d40fb4ade718b665f6981ebe36734a0d1fdbf71a5e43ec8592901d
 
 tools:
   - section: bootstrap
@@ -300,7 +300,7 @@ tools:
     integrity: pinned-sha256
   - section: languages
     name: go
-    version: 1.27.4
+    version: 1.27.5
     source: direct
     owner: dotfiles-runtime
     checksum_template: "https://go.dev/dl/?mode=json&include=all"
@@ -341,7 +341,7 @@ tools:
     integrity: npm-registry
   - section: languages
     name: python
-    version: 3.14.10
+    version: 3.14.11
     source: uv
     owner: uv
     integrity: uv-managed
@@ -357,7 +357,7 @@ tools:
     integrity: pinned-sha256
   - section: languages
     name: uv
-    version: 0.13.13
+    version: 0.13.17
     source: github
     owner: dotfiles-binary
     repo: astral-sh/uv
@@ -685,7 +685,7 @@ tools:
     owner: vendor-installer
     binary: codex
     url: "https://releases.openai.com/codex/install.sh"
-    sha256: 58a00f6540fe1abc76766e329ae799172836af75c1766e30e9dcc6c22f20ba99
+    sha256: a1b306ce2341477eb7d1394055936020e2e1e2889ef02381b2265b57b37b991d
     integrity: pinned-sha256
   - section: ai_tools
     name: antigravity_cli
@@ -694,7 +694,7 @@ tools:
     owner: vendor-installer
     binary: agy
     url: "https://antigravity.google/cli/install.sh"
-    sha256: 62966c07365423bd4dc209355060744058fb30d60f5323e2d360e39de64e5042
+    sha256: 588bcc376fb7c3ba60f3720bccb3c431644e1e19aebffb32db2be857dcbd15d5
     integrity: pinned-sha256
   - section: ai_tools
     name: opencode

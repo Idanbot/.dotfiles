@@ -21,6 +21,9 @@
     "behavior": {
       "platform_smoke": [
         "tests/test-environment.sh",
+        "tests/test-bootstrap-safety.sh",
+        "tests/test-config-drift.py",
+        "tests/test-dot-cli.sh",
         "tests/test-profiles.sh",
         "tests/test-interactive-startup.sh",
         "tests/test-git-credential.sh",
@@ -35,6 +38,15 @@
     "workspace": {},
     "release": {},
     "upgrades": {},
+    "advisories": {
+      "checks": [
+        [
+          "python3",
+          "scripts/audit-vulnerabilities.py",
+          "--gate"
+        ]
+      ]
+    },
     "benchmarks": {
       "checks": [
         [
@@ -60,6 +72,20 @@
   },
   "tests": [
     {
+      "path": "tests/test-omarchy.sh",
+      "kind": "suite",
+      "suite": "behavior",
+      "invocations": [["{root}"]],
+      "timeout_seconds": 120
+    },
+    {
+      "path": "tests/e2e/test-omarchy.sh",
+      "kind": "manual",
+      "reason": "The required Omarchy CI job runs a disposable Arch image with signed pacman packages",
+      "command": "./scripts/ci/omarchy.sh",
+      "covered_by": ["scripts/ci/omarchy.sh", ".github/workflows/ci-live.yml"]
+    },
+    {
       "path": "tests/test-file-assets.py",
       "kind": "suite",
       "suite": "behavior",
@@ -70,6 +96,16 @@
       "kind": "suite",
       "suite": "behavior",
       "invocations": [[]]
+    },
+    {
+      "path": "tests/test-automatic-rollback.sh",
+      "kind": "suite",
+      "suite": "behavior",
+      "invocations": [
+        [
+          "{root}"
+        ]
+      ]
     },
     {
       "path": "tests/test-backup-lock.py",
@@ -857,6 +893,16 @@
       "path": "tests/test-runtime-policy.sh",
       "kind": "suite",
       "suite": "behavior",
+      "invocations": [
+        [
+          "{root}"
+        ]
+      ]
+    },
+    {
+      "path": "tests/test-runtime-release.sh",
+      "kind": "suite",
+      "suite": "release",
       "invocations": [
         [
           "{root}"

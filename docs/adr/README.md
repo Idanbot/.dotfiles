@@ -16,5 +16,6 @@ before they become project direction.
 | [0007: CI operations and maintenance](0007-ci-operations-and-maintenance.md) | Accepted | `.github/workflows/ci.yml`, `tests/test-ci-operations.sh` |
 | [0008: Reviewed update lines](0008-reviewed-update-lines.md) | Accepted | `scripts/update-policy.json`, `tests/test-install-policy.py`, `tests/test-python-installer.sh` |
 | [0009: Shared policy and CI suites](0009-shared-policy-and-ci-suites.md) | Accepted | `scripts/dotfiles/`, `tests/suites.json`, reusable workflows |
+| [0010. Native Omarchy workstation](0010-omarchy.md) | Accepted | `scripts/omarchy.sh`, `scripts/ci/omarchy.sh` |
 
-The next decision record uses sequence `0010`.
+The next decision record uses sequence `0011`.

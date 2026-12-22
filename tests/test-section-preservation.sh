@@ -490,4 +490,41 @@ for nvim_case in unowned modified symlink; do
     [[ ! -e "$HOME/.local/bin/nvim" ]]
   )
 done
+
+# Preflight under minimal caller PATH=/usr/bin:/bin must warn about ~/.local/bin
+# while still resolving fallback runtime paths identically to scripts/lib.sh so
+# schema-1 decisions do not falsely fail with preserve-stale.
+(
+  export HOME="$temporary/minimal-path-home"
+  export DOTFILES_STATE_DIR="$HOME/state"
+  export DOTFILES_VERSION_PLAN="$HOME/versions.json"
+  export DOTFILES_NPM_PREFIX="$HOME/.local/share/npm"
+  mkdir -p "$HOME/.local/bin" "$HOME/.cargo/bin" "$DOTFILES_NPM_PREFIX/bin"
+  printf '#!/bin/sh\necho "uv 0.0.1"\n' >"$HOME/.local/bin/uv"
+  printf '#!/bin/sh\necho "rustc 1.0.0"\n' >"$HOME/.cargo/bin/rustc"
+  printf '#!/bin/sh\necho "Version 1.0.0"\n' >"$DOTFILES_NPM_PREFIX/bin/tsc"
+  chmod +x "$HOME/.local/bin/uv" "$HOME/.cargo/bin/rustc" "$DOTFILES_NPM_PREFIX/bin/tsc"
+  PATH=/usr/bin:/bin /usr/bin/python3 "$ROOT/scripts/install-policy.py" preflight \
+    --source "$ROOT" --sections languages --reviewed-baseline \
+    --plan "$DOTFILES_VERSION_PLAN" >"$HOME/preflight.log"
+  # shellcheck disable=SC2088
+  grep -Fq '~/.local/bin is absent from PATH' "$HOME/preflight.log"
+  jq -e --arg uv "$HOME/.local/bin/uv" --arg rustc "$HOME/.cargo/bin/rustc" --arg tsc "$DOTFILES_NPM_PREFIX/bin/tsc" '
+    .tools["languages.uv"].decision.evidence.path == $uv and
+    .tools["languages.rust"].decision.evidence.path == $rustc and
+    .tools["languages.typescript"].decision.evidence.path == $tsc
+  ' "$DOTFILES_VERSION_PLAN" >/dev/null
+  PATH=/usr/bin:/bin bash -c '
+    set -euo pipefail
+    source "$DOTFILES_SOURCE_DIR/scripts/lib.sh"
+    for pair in "uv:languages.uv" "rustc:languages.rust" "tsc:languages.typescript"; do
+      bin="${pair%%:*}"
+      id="${pair#*:}"
+      target="$(jq -r --arg id "$id" ".tools[\$id].decision.target" "$DOTFILES_VERSION_PLAN")"
+      active="$(command -v "$bin" 2>/dev/null || true)"
+      decision="$(version_plan_decision "$id" "$target" "$active")"
+      [[ "$decision" != preserve-stale ]]
+    done
+  '
+)
 printf 'Actual-section external, modified, and unverifiable preservation passed\n'

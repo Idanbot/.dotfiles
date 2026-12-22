@@ -82,6 +82,9 @@ export TMP_ROOT="$temporary"
 download_verified() {
   printf '%s\n' "$1" >>"$temporary/vendor-urls"
   [[ "$3" =~ ^sha256:[0-9a-f]{64}$ ]]
+  if [[ "$2" == */antigravity-install.sh ]]; then
+    printf '%s\n' '[[ "$1" == --help ]] || exit 2' 'echo "usage --dir <path>"' >"$2"
+  fi
 }
 source <(sed -n '/^verify_installer()/,$p' "$DOTFILES_DIR/tests/test-mutable-installers.sh")
 grep -Fxq 'https://example.invalid/reviewed-codex.sh' "$temporary/vendor-urls"

@@ -4,7 +4,60 @@
 set -euo pipefail
 
 STATE_ROOT="${DOTFILES_STATE_DIR:-$HOME/.local/state/dotfiles}"
-SOURCE="${DOTFILES_SOURCE_DIR:-$(chezmoi source-path 2>/dev/null || true)}"
+OMARCHY_PROFILE=false
+if [[ -f "$STATE_ROOT/omarchy" ]]; then
+  OMARCHY_PROFILE=true
+  SOURCE="$(<"$STATE_ROOT/omarchy")"
+  # shellcheck source=scripts/omarchy.sh
+  source "$SOURCE/scripts/omarchy.sh"
+  omarchy_require_host
+  case "${1:-}" in
+    doctor)
+      shift
+      [[ $# == 0 || ($# == 1 && "$1" == --json) ]] || exit 2
+      omarchy_doctor "$@"
+      exit
+      ;;
+    status | diff | preflight)
+      [[ $# == 1 ]] || exit 2
+      exec "$SOURCE/scripts/install.sh" --source "$SOURCE" --profile omarchy --print-plan
+      ;;
+    profile)
+      [[ $# == 1 ]] || exit 2
+      printf 'profile=omarchy\n'
+      exit
+      ;;
+    reconcile)
+      shift
+      case "$*" in
+        --dry-run) set -- --print-plan ;;
+        '') ;;
+        *) exit 2 ;;
+      esac
+      exec "$SOURCE/scripts/install.sh" --source "$SOURCE" --profile omarchy "$@"
+      ;;
+    sync)
+      case "$*" in
+        sync | 'sync --print-plan' | 'sync --resume' | 'sync --yes') ;;
+        *)
+          printf 'Omarchy sync accepts --print-plan, --resume or --yes\n' >&2
+          exit 2
+          ;;
+      esac
+      ;;
+    logs | backup | restore) ;;
+    -h | --help | '')
+      printf 'Omarchy: dot status | diff | preflight | sync | doctor [--json] | reconcile [--dry-run] | profile | logs | backup | restore\n'
+      exit
+      ;;
+    *)
+      printf 'Unsupported Omarchy command. Run dot --help for supported operations.\n' >&2
+      exit 2
+      ;;
+  esac
+else
+  SOURCE="${DOTFILES_SOURCE_DIR:-$(chezmoi source-path 2>/dev/null || true)}"
+fi
 if [[ ! -f "$SOURCE/scripts/doctor.sh" && -r "$STATE_ROOT/source" ]]; then
   SOURCE="$(<"$STATE_ROOT/source")"
 fi
@@ -51,6 +104,10 @@ case "${1:-}" in
     ;;
   preflight)
     shift
+    if [[ " $* " != *" --sections "* && " $* " != *" --sections="* ]]; then
+      selection="$("$SOURCE/scripts/install.sh" --source "$SOURCE" --yes --print-plan)"
+      set -- --sections "$(sed -n 's/^sections=//p' <<<"$selection")" "$@"
+    fi
     exec /usr/bin/python3 "$SOURCE/scripts/install-policy.py" preflight --source "$SOURCE" "$@"
     ;;
   tools | catalog)
@@ -75,12 +132,32 @@ case "${1:-}" in
   diff) exec chezmoi diff ;;
   sync)
     shift
-    if [[ -n "$(git -C "$SOURCE" status --porcelain)" ]]; then
+    if [[ "$OMARCHY_PROFILE" == true ]]; then
+      args=(--profile omarchy "$@")
+    else
+      args=(--yes "$@")
+    fi
+    while (($#)); do
+      case "$1" in
+        --print-plan | --list-options | --help | -h | --resume | --resume=*)
+          exec "$SOURCE/scripts/install.sh" --source "$SOURCE" "${args[@]}"
+          ;;
+        --lock-timeout) export DOTFILES_LOCK_TIMEOUT="${2:?missing timeout}" ;;
+        --lock-timeout=*) export DOTFILES_LOCK_TIMEOUT="${1#*=}" ;;
+      esac
+      shift
+    done
+    # Keep the same open file description locked from status through bootstrap.
+    source "$SOURCE/scripts/lib/state-lock.sh"
+    state_operation_lock "$STATE_ROOT"
+    changes="$(git -C "$SOURCE" status --porcelain)"
+    if [[ -n "$changes" ]]; then
       printf 'Source has local changes; commit or stash them before sync\n' >&2
       exit 1
     fi
-    git -C "$SOURCE" pull --ff-only
-    exec "$SOURCE/scripts/install.sh" --source "$SOURCE" --yes "$@"
+    (state_operation_unlock && git -C "$SOURCE" pull --ff-only)
+    export DOTFILES_SYNC_LOCK_FD="$STATE_OPERATION_FD"
+    exec "$SOURCE/scripts/install.sh" --source "$SOURCE" "${args[@]}"
     ;;
   doctor)
     shift
@@ -110,7 +187,11 @@ case "${1:-}" in
   profile)
     config="${XDG_CONFIG_HOME:-$HOME/.config}/dotfiles/machine.conf"
     if [[ -z "${2:-}" ]]; then
-      [[ -f "$config" ]] && cat "$config" || printf 'profile=full\n'
+      if [[ -f "$config" ]]; then
+        cat "$config"
+      else
+        "$SOURCE/scripts/install.sh" --source "$SOURCE" --yes --print-plan | sed -n '/^profile=/p'
+      fi
       exit 0
     fi
     case "$2" in minimal | base | developer | agent | cloud | full) ;; *)

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Unit tests for the mocked, read-only pinned-version OSV audit."""
 
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
+from datetime import datetime, timedelta, timezone
 import importlib.util
 import io
 import json
@@ -46,6 +47,85 @@ class VulnerabilityAuditTests(unittest.TestCase):
 
     def tearDown(self):
         self.temp.cleanup()
+
+    def run_gate(self, level, exceptions=()):
+        rules = self.root / "scripts/ci/advisory-exceptions.json"
+        rules.parent.mkdir(parents=True, exist_ok=True)
+        rules.write_text(json.dumps(exceptions))
+
+        def response(request, **kwargs):
+            if request.full_url == audit_module.QUERY:
+                queries = json.loads(request.data)["queries"]
+                self.assertEqual(len(queries), 2)
+                result = {"results": [
+                    {"vulns": [{"id": "OSV-2026-1"}]} if q["package"]["ecosystem"] == "npm" else {}
+                    for q in queries
+                ]}
+            else:
+                self.assertEqual(request.full_url, audit_module.VULN + "OSV-2026-1")
+                result = advisory("OSV-2026-1", {"ecosystem": "npm", "name": "@anthropic-ai/claude-code"},
+                                  database_specific={"severity": level})
+            return io.BytesIO(json.dumps(result).encode())
+
+        output = io.StringIO()
+        with patch.object(sys, "argv", ["audit", "--source", str(self.root), "--gate"]), \
+                patch.object(audit_module.urllib.request, "urlopen", side_effect=response), \
+                patch.object(audit_module, "candidate_advice", side_effect=AssertionError("release discovery")), \
+                redirect_stdout(output):
+            status = audit_module.main()
+        return status, output.getvalue()
+
+    def test_gate_blocks_high_and_critical_without_release_discovery(self):
+        for level in ("HIGH", "CRITICAL"):
+            with self.subTest(level=level):
+                status, output = self.run_gate(level)
+                self.assertEqual(status, 1)
+                self.assertIn("ai_tools.claude_cli@2.1.296", output)
+                self.assertIn("OSV-2026-1", output)
+                self.assertIn("2 unmapped", output)
+        self.assertEqual(self.run_gate("MODERATE")[0], 0)
+        status, output = self.run_gate("")
+        self.assertEqual(status, 0)
+        self.assertIn("1 unscored", output)
+
+    def test_gate_exceptions_match_one_finding_and_expire_at_utc_midnight(self):
+        today = datetime.now(timezone.utc).date()
+        rule = {"tool": "ai_tools.claude_cli", "version": "2.1.296", "advisory": "OSV-2026-1",
+                "severity": "high", "reason": "Update in validation", "expires": str(today + timedelta(days=2))}
+        status, output = self.run_gate("HIGH", [rule])
+        self.assertEqual(status, 0)
+        self.assertIn("EXCEPTED high", output)
+        self.assertIn(rule["expires"], output)
+        self.assertNotEqual(self.run_gate("CRITICAL", [rule])[0], 0)
+        for change in ({"tool": "*"}, {"version": "2.1.297"}, {"advisory": "OSV-2026-2"},
+                       {"reason": "  "}, {"expires": str(today)}, {"expires": "tomorrow"},
+                       {"expires": str(today + timedelta(days=31))}, {"extra": "unused"}):
+            with self.subTest(change=change), redirect_stderr(io.StringIO()):
+                self.assertNotEqual(self.run_gate("HIGH", [{**rule, **change}])[0], 0)
+        with redirect_stderr(io.StringIO()):
+            for invalid in ([rule, rule], [None], {}, ["*"]):
+                self.assertEqual(self.run_gate("HIGH", invalid)[0], 2)
+
+    def test_gate_requires_complete_data_and_scoring(self):
+        args = ["audit", "--source", str(self.root), "--gate"]
+        with patch.object(sys, "argv", args), redirect_stderr(io.StringIO()), \
+                patch.object(audit_module.urllib.request, "urlopen") as request:
+            with patch.object(audit_module, "CVSS4", None):
+                self.assertEqual(audit_module.main(), 2)
+            request.assert_not_called()
+            request.return_value = io.BytesIO(b'{"results":[]}')
+            self.assertEqual(audit_module.main(), 2)
+            self.assertEqual(request.call_count, 1)
+            with patch.object(audit_module, "load_pins", return_value=([], [])):
+                self.assertEqual(audit_module.main(), 2)
+
+    def test_gate_retries_transient_osv_errors_but_never_passes_an_outage(self):
+        args = ["audit", "--source", str(self.root), "--gate"]
+        with patch.object(sys, "argv", args), redirect_stderr(io.StringIO()), \
+                patch("time.sleep"), patch.object(audit_module.urllib.request, "urlopen",
+                                                 side_effect=TimeoutError) as request:
+            self.assertEqual(audit_module.main(), 2)
+            self.assertEqual(request.call_count, 3)
 
     def test_coordinates_cover_exact_pins_and_report_unmapped(self):
         scanned, skipped = audit_module.load_pins(self.root)
