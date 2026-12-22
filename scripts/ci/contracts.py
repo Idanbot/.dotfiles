@@ -213,6 +213,7 @@ def check(root):
         "static",
         "behavior",
         "upgrades",
+        "advisories",
         "selectors",
         "workspace",
         "benchmarks",
@@ -236,6 +237,9 @@ def check(root):
     assert set(actual_matrix) == expected_matrix
     assert len({(entry.get("id", entry["suite"]), entry["platform"]) for entry in matrix}) == len(matrix)
     registry = json.loads((root / "tests/suites.json").read_text())
+    assert registry["suites"].get("advisories", {}).get("checks") == [
+        ["python3", "scripts/audit-vulnerabilities.py", "--gate"]
+    ]
     updater_paths = {
         "tests/test-package-metadata.sh",
         "tests/test-update-externals.sh",
@@ -278,7 +282,9 @@ def check(root):
     assert suite_step["env"]["DOTFILES_WSL"] == "${{ matrix.wsl }}"
     assert suite_step["env"]["CI_SCOPE"] == "${{ matrix.scope || 'all' }}"
     assert suite_step["env"]["CI_SHARD"] == "${{ matrix.shard || '1/1' }}"
-    assert '--scope "${CI_SCOPE:-all}" --shard "${CI_SHARD:-1/1}"' in suite_step["run"]
+    assert shlex.split(suite_step["run"]) == [
+        "./scripts/ci/docker-suite.sh", "$CI_SUITE", "--scope", "${CI_SCOPE:-all}", "--shard", "${CI_SHARD:-1/1}",
+    ]
     upload = next(
         step
         for step in checks["contracts"]["steps"]

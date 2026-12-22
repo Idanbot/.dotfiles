@@ -73,9 +73,11 @@ Standard `cat` and `ls` are never shadowed by aliases.
 | `dot diff` | Preview pending managed configuration changes |
 | `dot sync` | Fast-forward pull source and run the installer |
 | `dot doctor` | Run post-install acceptance checks |
+| `dot doctor --ownership` | Recheck recorded paths and content hashes without changing installed tools (Ubuntu and WSL) |
 | `dot doctor --readiness` | Offline, identifier-free capability checklist (`--verify-access` adds bounded read-only provider probes) |
 | `dot preflight` | Preview active versions, paths, ownership, and upgrade targets |
 | `dot reconcile` | Re-apply only package sections whose manifest inputs changed |
+| `dot reconcile --dry-run --explain` | Show which inputs changed for each section without applying changes (Ubuntu and WSL) |
 | `dot privacy` | Audit managed telemetry and nonessential traffic controls |
 | `dot check-local` | Offline syntax and permission check (diagnostic codes only; [local review](docs/local-review.md)) |
 
@@ -135,6 +137,8 @@ cd ~/.dotfiles
 ./dot_local/bin/executable_dot doctor
 ```
 
+[Docker verification](#verification) exercises real pacman transactions with synthetic desktop files. A local Omarchy session is still needed to verify Hyprland, themes, keybindings and shell startup.
+
 The profile checks the proposed pacman transaction and installs missing command-line tools from signed Arch repositories. It preserves existing commands, Hyprland, Omarchy themes and keybindings, Bash, mise, Neovim configuration, SSH and credentials. It leaves your Chezmoi source alone. Keep the checkout for `dot sync`. See [scope, recovery and verification](docs/handbook.md#omarchy-workstation).
 
 ## Termux
@@ -178,6 +182,7 @@ Reviewed repository baselines (`distro` uses signed APT repositories; `standalon
   DOTFILES_REPLACE_BINARIES=gh ./scripts/install.sh --only core --yes
   ```
 - **Offline pin fallback**: Pass `--reviewed-baseline` during upstream discovery outages to install exact repository pins while keeping all checksum and signature checks active.
+- CI checks mapped pins against OSV on every PR and push to `main`. Unresolved High or Critical findings and incomplete lookups fail the check. The [audit policy](docs/handbook.md#pinned-vulnerability-check) explains coverage gaps and time-limited exceptions.
 - **Automated audits**: [Issue #34](https://github.com/Idanbot/.dotfiles/issues/34) stays open as the weekly version, checksum, and OSV CVE dashboard (daily CVE runs publish workflow artifacts). Monthly automation opens one grouped upgrade PR with a heavy install canary and never auto-merges.
 
 See [Preflight Policies](docs/handbook.md#installation-preflight) and [Versions & Supply Chain](docs/handbook.md#versions-and-supply-chain).
@@ -191,6 +196,13 @@ Run tests in disposable Docker containers (never directly on the host):
 ./scripts/ci/docker-suite.sh static
 ./scripts/ci/docker-suite.sh behavior
 ./scripts/ci/docker-suite.sh upgrades
+
+# Check pinned versions against OSV and verify live release downloads
+./scripts/ci/docker-suite.sh advisories
+./scripts/ci/docker-suite.sh release
+
+# Exercise Omarchy CLI installation and preservation in a disposable Arch container
+./scripts/ci/omarchy.sh
 
 # Interactive two-pass full install (defaults to Ubuntu 24.04; check DOTFILES_E2E_STATUS)
 ./scripts/e2e-shell.sh --profile full --platform native --passes 2

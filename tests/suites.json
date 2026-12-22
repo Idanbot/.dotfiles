@@ -38,6 +38,15 @@
     "workspace": {},
     "release": {},
     "upgrades": {},
+    "advisories": {
+      "checks": [
+        [
+          "python3",
+          "scripts/audit-vulnerabilities.py",
+          "--gate"
+        ]
+      ]
+    },
     "benchmarks": {
       "checks": [
         [
