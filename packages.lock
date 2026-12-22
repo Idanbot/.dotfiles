@@ -3,7 +3,7 @@
 
 generated_from:
   packages: 1924f790baeb5dc2bc37c1061a64a3a3e94a849195e9413eaa8e3c91c9978606
-  metadata: 23aebe864cc6a6b80aeaec92631fbce0f6f6ec63cbb722b3f42a131817522582
+  metadata: a3e86e43f122b404dddfdc7be001b50829f279eae5a035b60f87e5d4d5ff3ce8
 
 tools:
   - section: bootstrap
@@ -694,7 +694,7 @@ tools:
     owner: vendor-installer
     binary: agy
     url: "https://antigravity.google/cli/install.sh"
-    sha256: 62966c07365423bd4dc209355060744058fb30d60f5323e2d360e39de64e5042
+    sha256: 588bcc376fb7c3ba60f3720bccb3c431644e1e19aebffb32db2be857dcbd15d5
     integrity: pinned-sha256
   - section: ai_tools
     name: opencode
