@@ -448,12 +448,19 @@ prune_backups() {
   fi
 }
 
-case "${1:-}" in create | restore | prune) state_operation_lock "$STATE_ROOT" ;; esac
+case "${1:-}" in create | restore | rollback | prune) state_operation_lock "$STATE_ROOT" ;; esac
 
 case "${1:-}" in
   create) create_backup "$@" ;;
   verify) verify_backup "$@" ;;
   restore) restore_backup "$@" ;;
+  rollback)
+    [[ "$#" == 3 && -d "$3" ]] || exit 2
+    id="$(resolve_backup_id "$2")"
+    verify_backup_id "$id"
+    preflight_restore "$BACKUP_ROOT/$id/manifest.tsv"
+    /usr/bin/python3 "$(dirname "${BASH_SOURCE[0]}")/dotfiles/rollback.py" rollback "$3" "$BACKUP_ROOT/$id"
+    ;;
   list) list_backups ;;
   prune) prune_backups "$@" ;;
   -h | --help | '') usage ;;

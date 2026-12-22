@@ -24,6 +24,10 @@ verify_installer \
   ai_tools codex_cli codex-install.sh
 verify_installer \
   ai_tools antigravity_cli antigravity-install.sh
+# The bootstrap redirects the vendor installer's HOME and passes an explicit bin directory.
+bash -n "$TMP_ROOT/antigravity-install.sh"
+HOME="$TMP_ROOT" timeout 10 bash "$TMP_ROOT/antigravity-install.sh" --help >"$TMP_ROOT/usage"
+grep -Fq -- '--dir' "$TMP_ROOT/usage"
 DOTFILES_DOWNLOAD_CACHE=0 download_vendor_installer codex_cli "$TMP_ROOT/codex-uncached.sh"
 
 printf 'Mutable vendor installer checksum smoke passed\n'

@@ -26,8 +26,11 @@
 ## Failure Handling
 
 An ERR trap records the active stage, source line, status, and resume command.
-If config apply fails after a backup, the installer restores that backup unless
-`DOTFILES_ROLLBACK_ON_ERROR=0` is explicitly set.
+Automatic recovery is scoped to the current attempt. The installer records
+confirmed writes to backed-up paths during each apply or merge. It rechecks
+file identity, mode and content before reverting them. A skipped destination,
+stale chezmoi receipt, changed file or unproven write stays in place for
+[manual review](handbook.md#recovery-and-resume).
 
 Failure injection is supported for E2E:
 

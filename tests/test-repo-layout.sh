@@ -117,7 +117,7 @@ for expected in \
   'run_stage "section-$section"' \
   'DOTFILES_FAIL_AT' \
   'scripts/backup.sh" create' \
-  'chezmoi_with_retry apply --source="$CHEZMOI_SOURCE" --exclude=scripts --force' \
+  'dotfiles_config_apply --source="$CHEZMOI_SOURCE" --exclude=scripts --force' \
   '--no-tty' \
   'HAS_CONTROLLING_TTY' \
   'done 3<<<"$CHEZMOI_STATUS_OUTPUT"' \
