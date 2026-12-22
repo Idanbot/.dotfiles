@@ -2,7 +2,7 @@
 # Regenerate with: ./scripts/generate-package-lock.sh
 
 generated_from:
-  packages: 1924f790baeb5dc2bc37c1061a64a3a3e94a849195e9413eaa8e3c91c9978606
+  packages: a70e6c293ba59997c4a238e311f9eb85ea73f048b423d0273248a50f3459f4de
   metadata: a3e86e43f122b404dddfdc7be001b50829f279eae5a035b60f87e5d4d5ff3ce8
 
 tools:
@@ -300,7 +300,7 @@ tools:
     integrity: pinned-sha256
   - section: languages
     name: go
-    version: 1.27.4
+    version: 1.27.5
     source: direct
     owner: dotfiles-runtime
     checksum_template: "https://go.dev/dl/?mode=json&include=all"
@@ -341,7 +341,7 @@ tools:
     integrity: npm-registry
   - section: languages
     name: python
-    version: 3.14.10
+    version: 3.14.11
     source: uv
     owner: uv
     integrity: uv-managed
@@ -357,7 +357,7 @@ tools:
     integrity: pinned-sha256
   - section: languages
     name: uv
-    version: 0.13.12
+    version: 0.13.17
     source: github
     owner: dotfiles-binary
     repo: astral-sh/uv

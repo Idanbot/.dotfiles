@@ -891,6 +891,16 @@
       ]
     },
     {
+      "path": "tests/test-runtime-release.sh",
+      "kind": "suite",
+      "suite": "release",
+      "invocations": [
+        [
+          "{root}"
+        ]
+      ]
+    },
+    {
       "path": "tests/test-runtime-staging.sh",
       "kind": "suite",
       "suite": "behavior",
