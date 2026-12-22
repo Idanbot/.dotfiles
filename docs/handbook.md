@@ -212,6 +212,14 @@ dot restore <backup-id>
 scripts/reconcile-packages.sh --dry-run
 ```
 
+On an Ubuntu configuration failure, automatic rollback checks each write from
+this attempt against its verified backup and the current destination. Skipped
+paths, later edits, and writes without fresh evidence stay in place. This can
+leave a partial apply. Check the reported backup ID with `dot backup verify <id>`
+and inspect your files before using `dot restore <id>`. That explicit restore
+covers the full snapshot and may overwrite later edits. Set
+`DOTFILES_ROLLBACK_ON_ERROR=0` to disable automatic recovery.
+
 - **Backups & restore**: New snapshots bind the manifest digest and row count to the backup ID. Verification checks every saved payload and rejects extras. Legacy backups warn because missing rows for absent paths and directories are undetectable. These local checks detect corruption, and assume trusted private state. Snapshots stay hidden until verified and atomically published (failed copies never replace `latest`). Restore preflights every checksum, ancestor symlink, and file type before writing; removes formerly absent files and empty formerly absent directories (preserving files added later); and clears regular `.zshrc` bytecode caches (preserving symlinked caches with a warning).
 - **Resume**: The first successful resolution stores a SHA-256 digest of `versions.json` in `plan.json`. Resume rejects changed or missing resolutions and checks exact tool membership and backend decisions before replay. Only failures before resolution can retry discovery. Resume validates the source fingerprint (ignoring validator caches, failing on unreadable files) and options; changed inputs require a new bootstrap. Re-runs `doctor`, keeps per-attempt summaries under `runs/<id>/attempts/`, and retains the apply backup ID.
 - **Reconciliation** records accepted fingerprints only after doctor and the update report succeed and the checkout still matches the run plan. A run with `--no-doctor` leaves the last accepted baseline intact. Use `dot reconcile --dry-run --explain` to see changed input names without writing state. Reconciliation uses `scripts/sections.json` and canonical section fingerprints (manifest values, checksums, scripts), respecting saved selection (`--sections` overrides explicitly).

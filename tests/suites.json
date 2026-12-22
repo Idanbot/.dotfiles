@@ -89,6 +89,16 @@
       "invocations": [[]]
     },
     {
+      "path": "tests/test-automatic-rollback.sh",
+      "kind": "suite",
+      "suite": "behavior",
+      "invocations": [
+        [
+          "{root}"
+        ]
+      ]
+    },
+    {
       "path": "tests/test-backup-lock.py",
       "kind": "suite",
       "suite": "behavior",

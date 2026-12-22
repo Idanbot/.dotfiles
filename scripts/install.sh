@@ -1461,7 +1461,7 @@ ensure_managed_entrypoint() {
 }
 
 stage_apply() {
-  local status_file backup_output
+  local status_file backup_output rollback_dir=""
   print_dry_run_summary
   if [[ -n "$CHEZMOI_STATUS_OUTPUT" ]]; then
     case "$DOTFILES_CONFLICT_POLICY" in
@@ -1487,18 +1487,27 @@ stage_apply() {
     log_success "Backed up pending destinations as $BACKUP_ID"
     printf '%s\n' "$BACKUP_ID" >"$RUN_DIR/backup-id"
     chmod 600 "$RUN_DIR/backup-id"
+    if [[ "$DOTFILES_ROLLBACK_ON_ERROR" == 1 ]]; then
+      # Never reuse a previous attempt's writes or backup on resume.
+      rollback_dir="$(mktemp -d "$RUN_DIR/.rollback.XXXXXX")" || return 1
+    fi
   else
     log_info "Applying managed config and verified externals to confirm convergence"
   fi
 
   log_info "Applying dotfiles with scripts delegated to the observable orchestrator"
   if ! dotfiles_apply_selected_conflicts; then
-    if [[ "$DOTFILES_ROLLBACK_ON_ERROR" == 1 && -n "$BACKUP_ID" ]]; then
-      log_warn "Chezmoi apply failed; restoring backup $BACKUP_ID"
-      "$CHEZMOI_SOURCE/scripts/backup.sh" restore "$BACKUP_ID" --force
+    if [[ -n "$rollback_dir" ]]; then
+      if [[ -s "$rollback_dir/writes.json" ]]; then
+        "$CHEZMOI_SOURCE/scripts/backup.sh" rollback "$BACKUP_ID" "$rollback_dir" ||
+          log_warn "Automatic rollback incomplete"
+      fi
+      log_warn "Apply failed. Review preserved destinations and backup $BACKUP_ID before manual restore"
+      rm -rf -- "$rollback_dir"
     fi
     return 1
   fi
+  [[ -z "$rollback_dir" ]] || rm -rf -- "$rollback_dir"
   [[ "$DOTFILES_CONFLICT_POLICY" != skip ]] || return 0
   ensure_managed_entrypoint dot
   ensure_managed_entrypoint dot-privacy

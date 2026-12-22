@@ -111,6 +111,15 @@ dotfiles_conflict_validate() {
 }
 
 # Edit a copy, with the managed version as a reference; never change source state.
+dotfiles_publish_merge() {
+  local candidate="$1" rel="$2"
+  if [[ -n "${rollback_dir:-}" ]]; then
+    dotfiles_write_journal merge "$candidate" "$rel"
+  else
+    mv -Tf -- "$candidate" "$HOME/$rel"
+  fi
+}
+
 dotfiles_conflict_review_merge() (
   local source="$1" rel="$2" target temporary answer tty_fd
   local -a editor
@@ -134,7 +143,7 @@ dotfiles_conflict_review_merge() (
   read_user 'Apply reviewed candidate? [y/N]: ' answer || return 1
   [[ "$answer" == y || "$answer" == Y ]] || return 3
   chmod --reference="$target" "$temporary/candidate" || return 1
-  mv -Tf -- "$temporary/candidate" "$target" || return 1
+  dotfiles_publish_merge "$temporary/candidate" "$rel" || return 1
 )
 
 dotfiles_conflict_merge_append() (
@@ -194,7 +203,7 @@ dotfiles_conflict_merge_append() (
   printf '%s\n' "$end_marker" >>"$merged_file" || return 1
   dotfiles_conflict_validate "$rel" "$merged_file" || return 1
   chmod --reference="$target" "$merged_file" || return 1
-  mv -Tf -- "$merged_file" "$target" || return 1
+  dotfiles_publish_merge "$merged_file" "$rel" || return 1
   rm -f "$managed_file" "$local_file"
 )
 
@@ -280,6 +289,26 @@ dotfiles_conflict_prompt() {
         ;;
     esac
   done
+}
+
+dotfiles_write_journal() {
+  local operation="$1"
+  shift
+  /usr/bin/python3 "$CHEZMOI_SOURCE/scripts/dotfiles/rollback.py" "$operation" "$rollback_dir" \
+    "${DOTFILES_STATE_DIR:-$HOME/.local/state/dotfiles}/backups/$BACKUP_ID" "$@"
+}
+
+dotfiles_config_apply() {
+  local status=0
+  if [[ -z "${rollback_dir:-}" ]]; then
+    chezmoi_with_retry apply "$@"
+    return $?
+  fi
+  dotfiles_write_journal begin "$CHEZMOI_SOURCE" "$@" || return 1
+  chezmoi_with_retry apply "$@" || status=$?
+  # A failed command can still have published some of its targets.
+  dotfiles_write_journal finish "$CHEZMOI_SOURCE" || return 1
+  return "$status"
 }
 
 dotfiles_apply_selected_conflicts() {
@@ -374,7 +403,7 @@ dotfiles_apply_selected_conflicts() {
   done 3<<<"$CHEZMOI_STATUS_OUTPUT"
 
   if [[ "$had_conflict" == false ]]; then
-    if ! chezmoi_with_retry apply --source="$CHEZMOI_SOURCE" --exclude=scripts --force --no-tty; then
+    if ! dotfiles_config_apply --source="$CHEZMOI_SOURCE" --exclude=scripts --force --no-tty; then
       return 1
     fi
     return 0
@@ -470,7 +499,7 @@ dotfiles_apply_selected_conflicts() {
 
   if ((${#directory_targets[@]} > 0)); then
     log_info "Applying ${#directory_targets[@]} managed directory(ies)"
-    chezmoi_with_retry apply --source="$CHEZMOI_SOURCE" --include=dirs --recursive=false --force --no-tty "${directory_targets[@]}" || return 1
+    dotfiles_config_apply --source="$CHEZMOI_SOURCE" --include=dirs --recursive=false --force --no-tty "${directory_targets[@]}" || return 1
   fi
   # Archives must precede managed overlays, including unchanged overlay files.
   if ((${#external_targets[@]} > 0)); then
@@ -481,9 +510,9 @@ dotfiles_apply_selected_conflicts() {
       else
         log_info "Applying external archive ($external_index/${#external_targets[@]}): $external"
       fi
-      chezmoi_with_retry apply --source="$CHEZMOI_SOURCE" --include=externals --force --no-tty "$external" || return 1
+      dotfiles_config_apply --source="$CHEZMOI_SOURCE" --include=externals --force --no-tty "$external" || return 1
       if [[ "$skip_config" != true ]]; then
-        chezmoi_with_retry apply --source="$CHEZMOI_SOURCE" --exclude=scripts,externals --force --no-tty "$external" || return 1
+        dotfiles_config_apply --source="$CHEZMOI_SOURCE" --exclude=scripts,externals --force --no-tty "$external" || return 1
       fi
     done
   fi
@@ -492,7 +521,7 @@ dotfiles_apply_selected_conflicts() {
   fi
   if [[ ${#apply_targets[@]} -gt 0 ]]; then
     log_info "Applying ${#apply_targets[@]} selected managed file(s)"
-    if ! chezmoi_with_retry apply --source="$CHEZMOI_SOURCE" --exclude=scripts,externals --force --no-tty "${apply_targets[@]}"; then
+    if ! dotfiles_config_apply --source="$CHEZMOI_SOURCE" --exclude=scripts,externals --force --no-tty "${apply_targets[@]}"; then
       return 1
     fi
   else
