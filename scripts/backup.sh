@@ -108,7 +108,7 @@ create_backup() (
   done <"$status_file"
 
   printf 'run_id=%s\ncreated_at=%s\nhost=%s\n' \
-    "$run_id" "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$(hostname)" >"$dir/metadata"
+    "$run_id" "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$(uname -n)" >"$dir/metadata"
   manifest_receipt "$id" "$manifest" >"$dir/inventory"
   chmod -R go-rwx "$dir"
   verify_backup_id "$id" "$dir"

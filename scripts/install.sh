@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Reliable bootstrap for Ubuntu 24.04 and 26.04, native or WSL.
+# Ubuntu native/WSL bootstrap and explicit Omarchy and Termux profiles.
 # shellcheck disable=SC2317
 
 set -Eeuo pipefail
@@ -218,6 +218,10 @@ Ubuntu profiles and selectors (24.04 or 26.04 LTS; release detected automaticall
   --without <a,b>           Remove sections from the selected profile
   --menu                    Force the interactive selector
   -y, --yes                 Accept defaults and never prompt
+
+Omarchy (native x86_64 Arch workstation, local checkout):
+  --profile omarchy         Install compatible CLI tools with pacman and keep desktop defaults
+  --profile omarchy --print-plan  Preview missing packages and protected helpers
 
 Termux (local checkout, no Ubuntu setup):
   --profile termux          Deploy SSH aliases without installing packages
@@ -480,6 +484,7 @@ print_options() {
     printf '  %-10s %s\n' "$profile" "$(profile_sections "$profile")"
   done
   printf 'All sections: %s\n' "$(join_by_comma "${SECTION_ORDER[@]}")"
+  printf '\nOmarchy workstation (local checkout only): --profile omarchy --print-plan\n'
   printf '\nTermux profile (local checkout only):\n'
   printf '  %-10s %s\n' termux 'SSH config only; use --profile termux --print to preview'
 }
@@ -668,7 +673,18 @@ fi
 for ((selection_index = 0; selection_index < ${#SELECTION_ACTIONS[@]}; selection_index += 2)); do
   selection_value="${SELECTION_ACTIONS[$((selection_index + 1))]}"
   case "${SELECTION_ACTIONS[$selection_index]}" in
-    profile) select_profile "$selection_value" ;;
+    profile)
+      if [[ "$selection_value" == omarchy ]]; then
+        PROFILE_NAME=omarchy
+        SELECTION_MODE=profile
+        if ((${#SELECTION_ACTIONS[@]} != 2)) || [[ -n "$ONLY_SECTION" ]]; then
+          printf 'Omarchy requires a standalone profile selection\n' >&2
+          exit 2
+        fi
+      else
+        select_profile "$selection_value"
+      fi
+      ;;
     with) parse_csv_sections "$selection_value" WITH_SECTIONS ;;
     without) parse_csv_sections "$selection_value" WITHOUT_SECTIONS ;;
     sections)
@@ -729,7 +745,13 @@ if [[ -n "$RESUME_REQUEST" ]]; then
   if [[ -f "$STATE_ROOT/runs/$RESOLVED_RESUME_ID/sections" ]]; then
     SELECTED_SECTIONS=()
     parse_csv_sections "$(<"$STATE_ROOT/runs/$RESOLVED_RESUME_ID/sections")" SELECTED_SECTIONS
-    PROFILE_NAME="$(<"$STATE_ROOT/runs/$RESOLVED_RESUME_ID/profile")"
+    saved_profile="$(<"$STATE_ROOT/runs/$RESOLVED_RESUME_ID/profile")"
+    if [[ "$PROFILE_NAME" != "$saved_profile" && ("$PROFILE_NAME" == omarchy ||
+      ("$saved_profile" == omarchy && -n "$SELECTION_MODE")) ]]; then
+      printf 'Cannot change platforms while resuming\n' >&2
+      exit 2
+    fi
+    PROFILE_NAME="$saved_profile"
     SELECTION_MODE=resume
   fi
   if [[ -f "$STATE_ROOT/runs/$RESOLVED_RESUME_ID/plan.json" ]]; then
@@ -762,7 +784,31 @@ if [[ -n "$RESUME_REQUEST" ]]; then
   fi
 fi
 
-resolve_selection
+if [[ "$PROFILE_NAME" == omarchy ]]; then
+  if [[ -z "$LOCAL_SOURCE" || ! -f "$LOCAL_SOURCE/scripts/omarchy.sh" ]]; then
+    printf 'Omarchy requires a local checkout. See README.md.\n' >&2
+    exit 2
+  fi
+  if [[ "$MENU_REQUESTED" == true || "$REVIEWED_BASELINE" == true || "$RUN_DOCTOR" != true ||
+    "$CONFLICT_POLICY_SET" == true || -n "$ONLY_SECTION" || ${#SELECTION_ACTIONS[@]} -gt 2 ]]; then
+    printf 'Omarchy uses a fixed tool selection, preservation policy and mandatory doctor\n' >&2
+    exit 2
+  fi
+  CHEZMOI_SOURCE="$(cd "$LOCAL_SOURCE" && pwd -P)"
+  # shellcheck source=scripts/omarchy.sh
+  source "$CHEZMOI_SOURCE/scripts/omarchy.sh"
+  omarchy_require_host
+  DOTFILES_CONFLICT_POLICY=preserve
+  section_list="$(omarchy_policy sections)"
+  IFS=, read -ra SELECTED_SECTIONS <<<"$section_list"
+  if [[ "$PRINT_PLAN" == true ]]; then
+    print_plan
+    omarchy_preview
+    exit 0
+  fi
+else
+  resolve_selection
+fi
 if [[ -n "$ONLY_SECTION" ]]; then
   SELECTED_SECTIONS=("$ONLY_SECTION")
 fi
@@ -781,6 +827,10 @@ assert_supported_platform_early() {
     (
       # shellcheck source=scripts/environment.sh
       source "$LOCAL_SOURCE/scripts/environment.sh"
+      if [[ "$(dotfiles_os_id)" == arch ]]; then
+        printf 'Unsupported platform for Ubuntu profiles. On an existing Omarchy workstation use --profile omarchy.\n' >&2
+        return 1
+      fi
       if ! assert_supported_platform; then
         printf 'Unsupported platform %s; use Ubuntu 24.04 or 26.04 (native or WSL)\n' \
           "$(get_platform)" >&2
@@ -789,7 +839,6 @@ assert_supported_platform_early() {
     )
     return $?
   fi
-  [[ "${DOTFILES_ALLOW_UNSUPPORTED:-0}" == "1" ]] && return 0
   if [[ -r "$release_file" ]]; then
     os_id="$(
       # shellcheck source=/dev/null
@@ -802,6 +851,13 @@ assert_supported_platform_early() {
       printf '%s\n' "${VERSION_ID:-unknown}"
     )"
   fi
+  if [[ "$os_id" == arch ]]; then
+    printf 'Unsupported platform for Ubuntu profiles. Omarchy requires --profile omarchy from a local checkout.\n' >&2
+    return 1
+  fi
+  if [[ "${DOTFILES_ALLOW_UNSUPPORTED:-0}" == 1 ]]; then
+    return 0
+  fi
   if [[ "$os_id" == ubuntu && ("$os_ver" == 24.04 || "$os_ver" == 26.04) ]]; then
     return 0
   fi
@@ -810,7 +866,7 @@ assert_supported_platform_early() {
   return 1
 }
 
-assert_supported_platform_early || exit 1
+[[ "$PROFILE_NAME" == omarchy ]] || assert_supported_platform_early || exit 1
 
 acquire_bootstrap_lock() {
   local lock_file="$STATE_ROOT/bootstrap.lock" token deadline reason
@@ -1125,6 +1181,7 @@ run_stage() {
   total=$((${#SELECTED_SECTIONS[@]} + 4))
   [[ -n "$ONLY_SECTION" ]] || total=$((total + 1))
   [[ "$RUN_DOCTOR" != true ]] || total=$((total + 1))
+  [[ "${PROFILE_NAME:-}" != omarchy ]] || total=4
   log_step "[$STAGE_NUMBER/$total] $stage"
   write_event start "stage started"
   if stage_injection_matches before; then
@@ -1282,15 +1339,19 @@ prepare_run_plan() {
   local -a args=()
   local template_data
   source "$CHEZMOI_SOURCE/scripts/environment.sh"
-  template_data="$(chezmoi execute-template --source="$CHEZMOI_SOURCE" \
-    '{{ dict "name" .name "email" .email "sessionizer_dirs" .sessionizer_dirs "is_wsl" .is_wsl "is_native" .is_native | toJson }}')"
+  if [[ "$PROFILE_NAME" == omarchy ]]; then
+    template_data='{}'
+  else
+    template_data="$(chezmoi execute-template --source="$CHEZMOI_SOURCE" \
+      '{{ dict "name" .name "email" .email "sessionizer_dirs" .sessionizer_dirs "is_wsl" .is_wsl "is_native" .is_native | toJson }}')"
+  fi
   if [[ -n "$RESUME_REQUEST" ]]; then
     args+=(--resume)
     if [[ ! -f "$RUN_DIR/plan.json" && ! -f "$CHECKPOINT_DIR/source.done" ]]; then
       args+=(--allow-initial)
     fi
   fi
-  /usr/bin/python3 "$CHEZMOI_SOURCE/scripts/run-plan.py" prepare \
+  /usr/bin/python3 -B "$CHEZMOI_SOURCE/scripts/run-plan.py" prepare \
     --run-dir "$RUN_DIR" --source "$CHEZMOI_SOURCE" \
     --sections "$(join_by_comma "${SELECTED_SECTIONS[@]}")" \
     --profile "$PROFILE_NAME" --conflict-policy "$DOTFILES_CONFLICT_POLICY" \
@@ -1528,6 +1589,21 @@ log_info "Profile: ${PROFILE_NAME:-custom}"
 log_info "Sections: $(join_by_comma "${SELECTED_SECTIONS[@]}")"
 log_info "Conflict policy: $DOTFILES_CONFLICT_POLICY"
 log_info "Log: $LOG_FILE"
+
+if [[ "$PROFILE_NAME" == omarchy ]]; then
+  printf '%s\n' "$CHEZMOI_SOURCE" >"$RUN_DIR/source"
+  run_stage preflight prepare_run_plan
+  run_stage packages omarchy_packages
+  run_stage apply omarchy_helpers
+  run_stage doctor omarchy_doctor
+  write_run_summary success
+  printf '%s\n' "$CHEZMOI_SOURCE" >"$STATE_ROOT/omarchy"
+  rm -f "$STATE_ROOT/runs/latest"
+  log_success "Omarchy CLI tools ready. Desktop and shell settings preserved."
+  log_info "Run summary: $RUN_DIR/summary.json"
+  print_run_log_paths
+  exit 0
+fi
 
 run_stage prerequisites stage_prerequisites
 run_stage source stage_source

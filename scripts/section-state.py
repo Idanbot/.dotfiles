@@ -25,7 +25,9 @@ def registry(root):
 
 def section_inputs(root, name):
     entry = registry(root)[name]
-    inputs = {"schema": 2, "section": name, "definition": entry}
+    # Omarchy packages have a separate pacman plan and never run Ubuntu templates.
+    inputs = {"schema": 2, "section": name,
+              "definition": {key: value for key, value in entry.items() if key != "omarchy"}}
     if entry.get("externals"):
         inputs["externals"] = external_entries(root, name)
         helper = root / "scripts/reconcile-externals.sh"

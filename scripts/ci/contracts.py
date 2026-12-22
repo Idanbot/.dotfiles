@@ -302,6 +302,8 @@ def check(root):
     live = workflows["ci-live.yml"]["jobs"]
     assert "version-report" not in live, "Advisory discovery belongs to the weekly audit, not every acceptance run"
     assert needs(live["github-release-tools"]) == set()
+    assert not needs(live["omarchy"])
+    assert live["omarchy"]["steps"][-1]["run"] == "./scripts/ci/omarchy.sh"
     for name in ("base-e2e", "recovery-e2e"):
         assert not needs(live[name]), "Independent cold installs must run alongside release smoke"
     assert live["base-e2e"]["strategy"]["matrix"]["service"] == ["base-native"]

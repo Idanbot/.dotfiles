@@ -20,7 +20,24 @@ For supported Ubuntu targets, the bootstrap guarantees:
 - **Verified downloads and explicit ownership** via signed APT keys, checksums, and an ownership ledger.
 - **Idempotent convergence** checked by two-pass Docker E2E (approved updates may still advance later runs).
 
-Explicit non-goals: Arch/macOS support, unattended authentication, secret distribution, GUI validation inside Docker, and autonomous agent commits/merges.
+Generic Arch and macOS installations remain outside the supported profiles. Authentication and secret distribution stay manual.
+
+## Omarchy workstation
+
+Run from a local checkout with `./scripts/install.sh --profile omarchy --print-plan`. Review the package list and helper actions before removing `--print-plan`. The preview runs read-only pacman queries. Add `--yes` for unattended package confirmation. This profile requires a regular user, native x86_64 Arch, system Python, sudo, pacman, and an existing [Omarchy version file and command](https://github.com/basecamp/omarchy/blob/master/bin/omarchy-version) under `$OMARCHY_PATH` or `~/.local/share/omarchy`. Plain Arch, WSL, and Ubuntu selectors fail closed.
+
+| Area | Behavior |
+| --- | --- |
+| Packages | The [registry](../scripts/sections.json) maps Git, curl, GitHub CLI, jq, zoxide, direnv, delta, hyperfine, duf, fzf, fd, ripgrep, bat, eza, btop, lazygit, less, tmux, Neovim and cmp to Arch packages. Active commands are preserved. |
+| Package safety | The installer checks trusted package signatures and requires proposed packages and dependencies to come from `core` or `extra`. It uses [`pacman -S --needed`](https://man.archlinux.org/man/pacman.8.en) and leaves package database refreshes, system upgrades, AUR and repository configuration to the user. If a database is stale or dependencies require upgrades, complete the normal Omarchy update and start a fresh run. |
+| Helpers | The only candidate paths are `~/.local/bin/dot`, `fzf-preview.sh` and `tmux-cheat-sheet` in the same directory. Existing commands, links and modified files are preserved. If Graphviz or another command already owns `dot`, invoke `./dot_local/bin/executable_dot` from the checkout instead. |
+| Desktop | The installer leaves Hyprland, themes, keybindings, login shell, shell startup, histories, SSH, authentication, services, language managers, editor configuration and Chezmoi state alone. The Ubuntu section templates, vendor installers and automatic takeover options are unavailable. |
+
+Run `dot doctor --json` to check command availability and helper ownership. `dot status`, `dot diff`, `dot preflight` and `dot reconcile --dry-run` show pending work. `dot reconcile` reapplies the local profile. `dot sync` fast-forwards a clean checkout under the bootstrap lock. `dot sync --print-plan` stays local. `dot profile` reports the fixed profile.
+
+Use `./scripts/install.sh --profile omarchy --resume` after interruption. The original source and remaining pacman transaction must still match the plan. Review the summary in `~/.local/state/dotfiles/runs/` and `dot logs`. `dot backup verify latest` and `dot restore <id>` cover helper files only. Installed packages stay under pacman control. The Ubuntu instructions below cover additional commands specific to that platform.
+
+`./scripts/ci/omarchy.sh` runs two passes with real signed packages in a disposable Arch container and synthetic Omarchy markers. For desktop acceptance, use a disposable Omarchy VM, compare Hyprland bindings, theme and shell startup before and after both passes, reopen the terminal, run `dot doctor` and verify an existing tmux session and editor settings survive. Container results do not establish that a graphical session works.
 
 ## Quick Start
 
