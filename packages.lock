@@ -2,7 +2,7 @@
 # Regenerate with: ./scripts/generate-package-lock.sh
 
 generated_from:
-  packages: 9d7e9edd4283a1f331b8b2869fde68a4ba642fec537c2e3024e2deb6b9fa6d3d
+  packages: a79858196c6c4d8b51d418e4d0ff6f78cb4b55dd86eace3084be8f3368e38651
   metadata: 073b2cd7a4d40fb4ade718b665f6981ebe36734a0d1fdbf71a5e43ec8592901d
 
 tools:
@@ -98,7 +98,7 @@ tools:
     integrity: apt-signature
   - section: core
     name: starship
-    version: 1.28.0
+    version: 1.28.1
     source: github
     owner: dotfiles-binary
     repo: starship/starship
