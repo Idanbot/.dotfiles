@@ -144,6 +144,45 @@ exit "$FIXTURE_EXIT"
     def test_repository_contracts(self):
         contracts.check(ROOT)
 
+    def test_gitleaks_workflow_contract_mutations_are_rejected(self):
+        for mutation in (
+            "shallow-checkout",
+            "unpinned-action",
+            "floating-version",
+            "missing-config",
+            "enabled-pr-comments",
+        ):
+            with (
+                self.subTest(mutation=mutation),
+                tempfile.TemporaryDirectory() as directory,
+            ):
+                root = Path(directory)
+                copy_contract_fixture(root)
+                path = root / ".github/workflows/ci-checks.yml"
+                workflow = contracts.load(path)
+                steps = workflow["jobs"]["gitleaks"]["steps"]
+                checkout = next(
+                    step for step in steps if "actions/checkout@" in step.get("uses", "")
+                )
+                scan = next(
+                    step
+                    for step in steps
+                    if step.get("uses", "").startswith("gitleaks/gitleaks-action@")
+                )
+                if mutation == "shallow-checkout":
+                    checkout["with"].pop("fetch-depth")
+                elif mutation == "unpinned-action":
+                    scan["uses"] = "gitleaks/gitleaks-action@v3"
+                elif mutation == "floating-version":
+                    scan["env"]["GITLEAKS_VERSION"] = "latest"
+                elif mutation == "missing-config":
+                    scan["env"].pop("GITLEAKS_CONFIG")
+                else:
+                    scan["env"]["GITLEAKS_ENABLE_COMMENTS"] = "true"
+                path.write_text(contracts.yaml.safe_dump(workflow))
+                with self.assertRaises(AssertionError):
+                    contracts.check(root)
+
     def test_contracts_runs_once_in_static(self):
         registry = json.loads((ROOT / "tests/suites.json").read_text())
         runners = []

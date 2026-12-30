@@ -43,7 +43,8 @@ installer environment or command line.
 - Release archives use upstream checksum manifests or reviewed SHA256 values.
 - Chezmoi externals use immutable refs and pinned SHA256 values.
 - GitHub Actions use full commit SHAs.
-- Gitleaks scans full history without broad path exclusions.
+- Gitleaks scans commit history (and full history on scheduled/manual runs) using
+  the extended default ruleset without broad path exclusions.
 - Trivy scans vulnerabilities, secrets, and configuration.
 - The [pinned vulnerability check](handbook.md#pinned-vulnerability-check) blocks
   unresolved High and Critical OSV findings before live installation tests.

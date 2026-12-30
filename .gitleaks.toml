@@ -1,4 +1,9 @@
 title = "dotfiles secret scanning"
 
+# Extend the built-in default ruleset; without this, a custom config with no
+# [[rules]] entries causes gitleaks to run with zero detection rules.
+[extend]
+useDefault = true
+
 # Deliberately no path-wide allowlist. Any false positive must be documented as
 # an exact rule or fingerprint so README and architecture docs remain scanned.

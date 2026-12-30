@@ -206,6 +206,28 @@ def check(root):
         if name != "dependency-review":
             assert "if" not in checks[name], f"{name} cannot be skipped"
     assert checks["dependency-review"]["if"] == "github.event_name == 'pull_request'"
+    gitleaks_steps = checks["gitleaks"]["steps"]
+    gitleaks_checkout = next(
+        step for step in gitleaks_steps if "actions/checkout@" in step.get("uses", "")
+    )
+    assert gitleaks_checkout.get("with", {}).get("fetch-depth") == 0, (
+        "gitleaks checkout must fetch full commit history"
+    )
+    gitleaks_scan = next(
+        step
+        for step in gitleaks_steps
+        if step.get("uses", "").startswith("gitleaks/gitleaks-action@")
+    )
+    assert re.fullmatch(
+        r"gitleaks/gitleaks-action@[0-9a-f]{40}", gitleaks_scan["uses"]
+    ), "gitleaks-action must be pinned to a full commit SHA"
+    gitleaks_env = gitleaks_scan.get("env", {})
+    assert gitleaks_env.get("GITHUB_TOKEN") == "${{ secrets.GITHUB_TOKEN }}"
+    assert gitleaks_env.get("GITLEAKS_CONFIG") == ".gitleaks.toml"
+    assert gitleaks_env.get("GITLEAKS_ENABLE_COMMENTS") == "false"
+    assert re.fullmatch(
+        r"\d+\.\d+\.\d+", str(gitleaks_env.get("GITLEAKS_VERSION", ""))
+    ), "GITLEAKS_VERSION must be pinned to an explicit release version"
     assert needs(checks["contracts"]) == {"test-image"}
     matrix = checks["contracts"]["strategy"]["matrix"]["include"]
     suites = {entry["suite"] for entry in matrix}
