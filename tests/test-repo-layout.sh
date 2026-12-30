@@ -95,6 +95,28 @@ else
   fail "Azure CLI repository migration does not prevent duplicate apt sources"
 fi
 
+if grep -Fq 'url="https://dl.k8s.io/release/v${KUBECTL_VERSION}/bin/linux/${RELEASE_ARCH}/kubectl"' "$CLOUD_INSTALLER" &&
+  grep -Fq 'download_verified "$url" "$tmpdir/kubectl" "$url.sha256" kubectl' "$CLOUD_INSTALLER" &&
+  grep -Fq 'install_managed_binary "$tmpdir/kubectl" kubectl "$KUBECTL_VERSION" dl.k8s.io' "$CLOUD_INSTALLER" &&
+  awk '/^  kubectl:/ { block = 1; next } block && /^  [a-z_]+:/ { exit } block' \
+    "$DOTFILES_DIR/packages.meta.yaml" | grep -Fq 'source: direct' &&
+  awk '/^  kubectl:/ { block = 1; next } block && /^  [a-z_]+:/ { exit } block' \
+    "$DOTFILES_DIR/packages.meta.yaml" | grep -Fq 'owner: dotfiles-binary' &&
+  awk '/^  kubectl:/ { block = 1; next } block && /^  [a-z_]+:/ { exit } block' \
+    "$DOTFILES_DIR/packages.meta.yaml" | grep -Fq 'integrity: upstream-checksum'; then
+  pass "kubectl installs as a checksum-verified dl.k8s.io binary"
+else
+  fail "kubectl direct checksum installation contract is incomplete"
+fi
+
+if grep -RiqE 'pkgs\.k8s\.io|kubernetes\.list|kubernetes-apt-keyring\.gpg' \
+  "$DOTFILES_DIR/.chezmoiscripts" "$DOTFILES_DIR/scripts" \
+  "$DOTFILES_DIR/packages.yaml" "$DOTFILES_DIR/packages.meta.yaml" "$DOTFILES_DIR/packages.lock"; then
+  fail "runtime scripts or manifests must not configure Kubernetes APT repositories"
+else
+  pass "no Kubernetes APT repositories or keyrings are configured by dotfiles"
+fi
+
 if find "$DOTFILES_DIR" -maxdepth 1 -type f \( -name '*.sh' -o -name '*.sh.tmpl' \) | grep -q .; then
   fail "shell entrypoints must live under scripts/, tests/, or .chezmoiscripts/"
 else

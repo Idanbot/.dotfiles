@@ -52,7 +52,7 @@ Generated from `packages.yaml` and `packages.meta.yaml`. Update manifests first,
 | database | iredis | 1.16.1 | pypi | uv | pypi |
 | database | pgloader | distro | apt | apt | apt-signature |
 | cloud | docker | distro | apt_repo | apt | apt-signature |
-| cloud | kubectl | 1.37.3 | direct | dotfiles-binary | upstream-checksum |
+| cloud | kubectl | 1.38.0 | direct | dotfiles-binary | upstream-checksum |
 | cloud | helm | 4.3.3 | github | dotfiles-binary | upstream-checksum |
 | cloud | terraform | 1.17.3 | direct | dotfiles-binary | upstream-checksum |
 | cloud | ansible | distro | apt | apt | apt-signature |

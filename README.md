@@ -167,7 +167,7 @@ Reviewed repository baselines (`distro` uses signed APT repositories; `standalon
 | history | `atuin` 18.26.0 |
 | editor | `neovim` 0.12.7 |
 | database | `usql` 0.21.6, `iredis` 1.16.1, `pgloader` distro |
-| cloud | `docker` distro, `kubectl` 1.37.3, `helm` 4.3.3, `terraform` 1.17.3, `ansible` distro, `k9s` 0.60.0, `aws_cli` 2.43.4, `gcloud` distro, `azure_cli` distro, `cloudflared` 2026.12.0, `s5cmd` 2.3.0, `kcat` distro, `stern` 1.35.0, `helmfile` 1.8.7, `kubectx` 0.11.0, `kubens` 0.11.0, `kubecolor` 0.9.0, `radar` 1.23.1 |
+| cloud | `docker` distro, `kubectl` 1.38.0, `helm` 4.3.3, `terraform` 1.17.3, `ansible` distro, `k9s` 0.60.0, `aws_cli` 2.43.4, `gcloud` distro, `azure_cli` distro, `cloudflared` 2026.12.0, `s5cmd` 2.3.0, `kcat` distro, `stern` 1.35.0, `helmfile` 1.8.7, `kubectx` 0.11.0, `kubens` 0.11.0, `kubecolor` 0.9.0, `radar` 1.23.1 |
 | terminal | `kitty` 0.51.1, `tmux` distro, `tmuxp` 1.84.0 |
 | system | `git_credential_manager` 3.0.2 |
 | fonts | `nerd_font` FiraMono, `nerd_font_version` 3.5.1 |

@@ -88,7 +88,7 @@ install_github_archive curlie \
   "$(package_release_field core curlie "$CURLIE_VERSION" "$ARCH" checksum)" \
   'curlie version'
 
-KUBECTL_VERSION="$(package_version cloud kubectl 1.36.3)"
+KUBECTL_VERSION="$(package_version cloud kubectl 1.38.0)"
 KUBECTL_URL="https://dl.k8s.io/release/v${KUBECTL_VERSION}/bin/linux/${ARCH}/kubectl"
 download_verified "$KUBECTL_URL" "$TMP_HOME/kubectl" "$KUBECTL_URL.sha256" kubectl
 install_managed_binary "$TMP_HOME/kubectl" kubectl "$KUBECTL_VERSION" dl.k8s.io

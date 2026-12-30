@@ -512,6 +512,31 @@ class PolicyTests(unittest.TestCase):
             report = policy.recommendations(ROOT)
         self.assertIn("| cloud.kubectl | 1.37.1 | unknown | 1.38.0 |", report)
 
+    def test_kubectl_upgrade_candidate_respects_minor_line_and_explicit_override(self):
+        meta = {"source": "direct", "owner": "dotfiles-binary", "integrity": "upstream-checksum"}
+        sha = "a" * 64
+        upstream = {
+            "https://dl.k8s.io/release/stable-1.38.txt": "v1.38.1\n",
+            "https://dl.k8s.io/release/stable-1.39.txt": "v1.39.0\n",
+            "https://dl.k8s.io/release/stable.txt": "v1.39.0\n",
+            "https://dl.k8s.io/release/v1.38.0/bin/linux/amd64/kubectl.sha256": f"{sha}\n",
+            "https://dl.k8s.io/release/v1.38.9/bin/linux/amd64/kubectl.sha256": "not-a-sha\n",
+        }
+        with patch.object(policy, "fetch", side_effect=upstream.__getitem__):
+            self.assertEqual(policy.upgrade_candidate("cloud.kubectl", "1.38.0", "", meta), "1.38.1")
+            self.assertEqual(
+                policy.upgrade_candidate("cloud.kubectl", "1.38.0", "", meta, requested="1.39.0"),
+                "1.39.0",
+            )
+            self.assertEqual(
+                policy.upgrade_candidate("cloud.kubectl", "1.38.0", "", meta, requested="1.38.0"),
+                "1.38.0",
+            )
+            with self.assertRaises(ValueError):
+                policy.upgrade_candidate("cloud.kubectl", "1.38.0", "", meta, requested="1.39.0-rc.1")
+            with self.assertRaises(ValueError):
+                policy.upgrade_candidate("cloud.kubectl", "1.38.0", "", meta, requested="1.38.9")
+
     def test_pypi_candidates_skip_yanked_empty_and_prerelease_versions(self):
         data = {"info": {"version": "9.0.0"}, "releases": {
             "1.1.0": [{"yanked": False}],

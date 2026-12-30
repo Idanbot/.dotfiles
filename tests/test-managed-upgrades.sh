@@ -197,4 +197,83 @@ for arch in amd64 arm64; do
     [[ "$(wc -l <"$HOME/downloads")" == "$transfers" ]]
   )
 done
-printf 'Managed font and fzf upgrade tests passed\n'
+
+# Exercise the real kubectl installer block across architectures with verified
+# dl.k8s.io SHA-256 downloads, cache reuse, owned upgrades, and local preservation.
+awk '/^KUBECTL_VERSION=/ { block=1 } /^HELM_VERSION=/ { exit } block' \
+  "$ROOT/.chezmoiscripts/run_once_05-install-containers-cloud.sh.tmpl" >"$temporary/kubectl.sh"
+KUBECTL_PIN="$(bash -euo pipefail -c 'DOTFILES_SOURCE_DIR="$1" source "$1/scripts/lib.sh"; package_version cloud kubectl' _ "$ROOT")"
+[[ -n "$KUBECTL_PIN" ]]
+for arch in amd64 arm64; do
+  (
+    export arch KUBECTL_PIN
+    export RELEASE_ARCH="$arch"
+    export HOME="$temporary/kubectl-$arch" DOTFILES_STATE_DIR="$temporary/kubectl-$arch/state"
+    export XDG_CACHE_HOME="$HOME/cache" DOTFILES_DOWNLOAD_CACHE=1
+    export PATH="$HOME/.local/bin:/usr/bin:/bin"
+    mkdir -p "$HOME/.local/bin" "$HOME/fixture"
+    printf '#!/bin/sh\nprintf "Client Version: v%s\\n" "%s"\n' "$KUBECTL_PIN" "$KUBECTL_PIN" >"$HOME/fixture/kubectl"
+    chmod +x "$HOME/fixture/kubectl"
+    sha256_file "$HOME/fixture/kubectl" >"$HOME/kubectl.sha256"
+    printf 'corrupted kubectl payload\n' >"$HOME/fixture/corrupt"
+    download() {
+      printf '%s\n' "$1" >>"$HOME/downloads"
+      case "$1" in
+        "https://dl.k8s.io/release/v${KUBECTL_PIN}/bin/linux/${arch}/kubectl.sha256")
+          cp "$HOME/kubectl.sha256" "$2"
+          ;;
+        "https://dl.k8s.io/release/v${KUBECTL_PIN}/bin/linux/${arch}/kubectl")
+          if [[ "${PAYLOAD:-release}" == corrupt ]]; then
+            cp "$HOME/fixture/corrupt" "$2"
+          else
+            cp "$HOME/fixture/kubectl" "$2"
+          fi
+          ;;
+        *) return 90 ;;
+      esac
+    }
+    run_kubectl() {
+      bash -euo pipefail -c 'source "$DOTFILES_SOURCE_DIR/scripts/lib.sh"; eval "$1"; source "$2"' _ \
+        "$(declare -f download)" "$temporary/kubectl.sh"
+    }
+
+    if PAYLOAD=corrupt run_kubectl; then
+      printf 'Unverified kubectl payload accepted (%s)\n' "$arch" >&2
+      exit 1
+    fi
+    [[ ! -e "$HOME/.local/bin/kubectl" && ! -e "$DOTFILES_STATE_DIR/installed.tsv" ]]
+
+    run_kubectl
+    [[ "$("$HOME/.local/bin/kubectl" version --client)" == "Client Version: v$KUBECTL_PIN" ]]
+    target_is_owned "$HOME/.local/bin/kubectl"
+    grep -Fq $'kubectl\t'"$KUBECTL_PIN"$'\tdl.k8s.io\t'"$HOME/.local/bin/kubectl" "$DOTFILES_STATE_DIR/installed.tsv"
+    grep -Fxq "https://dl.k8s.io/release/v${KUBECTL_PIN}/bin/linux/${arch}/kubectl" "$HOME/downloads"
+    grep -Fxq "https://dl.k8s.io/release/v${KUBECTL_PIN}/bin/linux/${arch}/kubectl.sha256" "$HOME/downloads"
+    ! grep -Fq 'pkgs.k8s.io' "$HOME/downloads"
+
+    ledger="$(cat "$DOTFILES_STATE_DIR/installed.tsv")"
+    transfers="$(wc -l <"$HOME/downloads")"
+    run_kubectl
+    [[ "$(cat "$DOTFILES_STATE_DIR/installed.tsv")" == "$ledger" ]]
+    [[ "$(wc -l <"$HOME/downloads")" == "$transfers" ]]
+
+    # Owned older kubectl upgrades to the pinned release from the verified cache.
+    printf '#!/bin/sh\nprintf "Client Version: v1.37.3\\n"\n' >"$HOME/.local/bin/kubectl"
+    chmod +x "$HOME/.local/bin/kubectl"
+    record_install kubectl 1.37.3 dl.k8s.io "$HOME/.local/bin/kubectl"
+    run_kubectl
+    [[ "$("$HOME/.local/bin/kubectl" version --client)" == "Client Version: v$KUBECTL_PIN" ]]
+    target_is_owned "$HOME/.local/bin/kubectl"
+    [[ "$(wc -l <"$HOME/downloads")" == "$transfers" ]]
+
+    # A newer local kubectl stays untouched without downloading or adoption.
+    printf '#!/bin/sh\nprintf "Client Version: v99.0.0\\n"\n' >"$HOME/.local/bin/kubectl"
+    chmod +x "$HOME/.local/bin/kubectl"
+    ledger_before="$(cat "$DOTFILES_STATE_DIR/installed.tsv")"
+    run_kubectl
+    [[ "$("$HOME/.local/bin/kubectl" version --client)" == "Client Version: v99.0.0" ]]
+    [[ "$(cat "$DOTFILES_STATE_DIR/installed.tsv")" == "$ledger_before" ]]
+    [[ "$(wc -l <"$HOME/downloads")" == "$transfers" ]]
+  )
+done
+printf 'Managed font, fzf, and kubectl upgrade tests passed\n'

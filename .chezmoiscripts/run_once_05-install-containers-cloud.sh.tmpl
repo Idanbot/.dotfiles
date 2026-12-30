@@ -83,7 +83,7 @@ if is_native && is_installed docker; then
   log_warn "Docker group changes take effect after the next login"
 fi
 
-KUBECTL_VERSION="$(package_version cloud kubectl 1.36.3)"
+KUBECTL_VERSION="$(package_version cloud kubectl 1.38.0)"
 if runtime_is_current kubectl "$KUBECTL_VERSION" "$(kubectl version --client 2>/dev/null | head -1 || true)"; then
   log_skip "kubectl is current or preserved"
 else

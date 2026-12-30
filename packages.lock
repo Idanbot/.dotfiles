@@ -2,7 +2,7 @@
 # Regenerate with: ./scripts/generate-package-lock.sh
 
 generated_from:
-  packages: a79858196c6c4d8b51d418e4d0ff6f78cb4b55dd86eace3084be8f3368e38651
+  packages: 59e237f8f3c8f6e3777121c56b5620e05a8fde97f99a8ba7a87d6bff7a62ec6b
   metadata: 073b2cd7a4d40fb4ade718b665f6981ebe36734a0d1fdbf71a5e43ec8592901d
 
 tools:
@@ -433,7 +433,7 @@ tools:
     integrity: apt-signature
   - section: cloud
     name: kubectl
-    version: 1.37.3
+    version: 1.38.0
     source: direct
     owner: dotfiles-binary
     binary: kubectl
