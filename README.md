@@ -161,18 +161,18 @@ Reviewed repository baselines (`distro` uses signed APT repositories; `standalon
 <!-- tool-versions:start -->
 | Category | Tools and Requested Versions |
 | --- | --- |
-| bootstrap | `chezmoi` 2.74.2 |
-| core | `bubblewrap` distro, `fzf` 0.75.0, `fd` 10.4.2, `ripgrep` 15.1.0, `bat` 0.26.1, `eza` 0.23.5, `lazygit` 0.67.0, `btop` 1.4.7, `starship` 1.28.1, `github_cli` 2.106.1, `jq` distro, `gojq` distro, `yq` distro, `pigz` distro, `zstd` distro, `htop` distro, `zoxide` distro, `direnv` distro, `git-delta` distro, `hyperfine` distro, `duf` distro, `sops` 3.13.3, `lazydocker` 0.25.2, `tealdeer` 1.9.1, `curlie` 1.8.2, `trippy` 0.13.0, `ast_grep` 0.51.3, `gitleaks` 8.30.1 |
-| languages | `go` 1.27.5, `rust` 1.100.1, `cargo` 1.100.1, `node` 26.14.0, `npm` 12.2.3, `typescript` 7.0.2, `python` 3.14.11, `java` 25.0.5.1+2, `uv` 0.13.17 |
-| history | `atuin` 18.26.0 |
-| editor | `neovim` 0.12.7 |
-| database | `usql` 0.21.6, `iredis` 1.16.1, `pgloader` distro |
-| cloud | `docker` distro, `kubectl` 1.38.0, `helm` 4.3.3, `terraform` 1.17.3, `ansible` distro, `k9s` 0.60.0, `aws_cli` 2.43.4, `gcloud` distro, `azure_cli` distro, `cloudflared` 2026.12.0, `s5cmd` 2.3.0, `kcat` distro, `stern` 1.35.0, `helmfile` 1.8.7, `kubectx` 0.11.0, `kubens` 0.11.0, `kubecolor` 0.9.0, `radar` 1.23.1 |
+| bootstrap | `chezmoi` 2.75.1 |
+| core | `bubblewrap` distro, `fzf` 0.77.0, `fd` 10.4.2, `ripgrep` 15.1.0, `bat` 0.26.1, `eza` 0.23.5, `lazygit` 0.69.0, `btop` 1.4.7, `starship` 1.28.1, `github_cli` 2.108.0, `jq` distro, `gojq` distro, `yq` distro, `pigz` distro, `zstd` distro, `htop` distro, `zoxide` distro, `direnv` distro, `git-delta` distro, `hyperfine` distro, `duf` distro, `sops` 3.13.3, `lazydocker` 0.25.2, `tealdeer` 1.9.1, `curlie` 1.8.2, `trippy` 0.13.0, `ast_grep` 0.51.4, `gitleaks` 8.30.1 |
+| languages | `go` 1.27.5, `rust` 1.101.0, `cargo` 1.101.0, `node` 26.15.1, `npm` 12.2.3, `typescript` 7.1.2, `python` 3.14.11, `java` 25.0.5.1+2, `uv` 0.14.0 |
+| history | `atuin` 18.30.1 |
+| editor | `neovim` 0.13.0 |
+| database | `usql` 0.22.2, `iredis` 1.16.1, `pgloader` distro |
+| cloud | `docker` distro, `kubectl` 1.38.0, `helm` 4.3.3, `terraform` 1.17.3, `ansible` distro, `k9s` 0.60.0, `aws_cli` 2.44.11, `gcloud` distro, `azure_cli` distro, `cloudflared` 2026.12.2, `s5cmd` 2.3.0, `kcat` distro, `stern` 1.35.0, `helmfile` 1.10.0, `kubectx` 0.11.0, `kubens` 0.11.0, `kubecolor` 0.9.0, `radar` 1.25.1 |
 | terminal | `kitty` 0.51.1, `tmux` distro, `tmuxp` 1.84.0 |
 | system | `git_credential_manager` 3.0.2 |
 | fonts | `nerd_font` FiraMono, `nerd_font_version` 3.5.1 |
-| ai_tools | `claude_cli` 2.1.337, `codex_cli` standalone, `antigravity_cli` standalone, `opencode` 1.19.6, `omp` 19.4.9, `bun` 1.4.5, `graphify` 0.9.128, `rtk` 1.3.0, `ponytail` 5.3.3, `caveman` 5.1.0, `ponytail_caveman` 0.3.4 |
-| media | `yt_dlp` 2026.12.6, `rmpc` 0.12.0, `cava` distro |
+| ai_tools | `claude_cli` 2.1.358, `codex_cli` standalone, `antigravity_cli` standalone, `opencode` 1.19.6, `omp` 19.9.1, `bun` 1.5.0, `graphify` 0.9.139, `rtk` 1.4.0, `ponytail` 5.4.0, `caveman` 5.1.0, `ponytail_caveman` 0.3.4 |
+| media | `yt_dlp` 2026.12.12, `rmpc` 0.12.0, `cava` distro |
 <!-- tool-versions:end -->
 
 ## Supply Chain & Maintenance

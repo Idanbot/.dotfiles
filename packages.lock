@@ -2,13 +2,13 @@
 # Regenerate with: ./scripts/generate-package-lock.sh
 
 generated_from:
-  packages: 59e237f8f3c8f6e3777121c56b5620e05a8fde97f99a8ba7a87d6bff7a62ec6b
-  metadata: 073b2cd7a4d40fb4ade718b665f6981ebe36734a0d1fdbf71a5e43ec8592901d
+  packages: 34810fed584bbd255a82dad17be97c133b33bfe2dee039a0e5e9d84deac83ad2
+  metadata: da9625fac70485ea1c9739c746ff47979ed33f586bd0486d7560fb1a61b0b9d9
 
 tools:
   - section: bootstrap
     name: chezmoi
-    version: 2.74.2
+    version: 2.75.1
     source: apt_or_github
     owner: bootstrap
     repo: twpayne/chezmoi
@@ -28,7 +28,7 @@ tools:
     integrity: apt-signature
   - section: core
     name: fzf
-    version: 0.75.0
+    version: 0.77.0
     source: external
     owner: chezmoi-external
     repo: junegunn/fzf
@@ -78,7 +78,7 @@ tools:
     integrity: pinned-sha256
   - section: core
     name: lazygit
-    version: 0.67.0
+    version: 0.69.0
     source: github
     owner: dotfiles-binary
     repo: jesseduffield/lazygit
@@ -111,7 +111,7 @@ tools:
     integrity: upstream-checksum
   - section: core
     name: github_cli
-    version: 2.106.1
+    version: 2.108.0
     source: github
     owner: dotfiles-binary
     repo: cli/cli
@@ -120,8 +120,8 @@ tools:
     asset_template: "gh_{version}_linux_{arch}.tar.gz"
     arch_amd64: amd64
     arch_arm64: arm64
-    sha256_amd64: 1bbab1a7006c882dcfb729ea48dd592958b0a681b38da26692018f941955266d
-    sha256_arm64: b661012cb007e5bb27ddc95946c1a4280d266f93af0c99cae7623b7480b72024
+    sha256_amd64: 09e70fd99387e52be0194131aafbac111d3404970ccc0a936f77654bba5f691e
+    sha256_arm64: 46bb1b078dc84ce817b6a14dc1eeb3e1d7c7e6c16f61a84b73ed8a2f4466df02
     integrity: pinned-sha256
   - section: core
     name: jq
@@ -272,7 +272,7 @@ tools:
     integrity: pinned-sha256
   - section: core
     name: ast_grep
-    version: 0.51.3
+    version: 0.51.4
     source: github
     owner: dotfiles-binary
     repo: ast-grep/ast-grep
@@ -281,8 +281,8 @@ tools:
     asset_template: "app-{arch}-unknown-linux-gnu.zip"
     arch_amd64: x86_64
     arch_arm64: aarch64
-    sha256_amd64: 22803eb0c5bf83164fb7fd76d4721d355ecf0c8466ef47342c1ec7d80897ca47
-    sha256_arm64: 5b44fd68e78744934b359b07badce347d4197ed50b341d50f1f99d056ecedb08
+    sha256_amd64: d45e3e09868fe7feda84a8d3ea507529c651b5a251e4a39b628a4030180b02e1
+    sha256_arm64: f69f77886e2facaf1ef953566f2dc50cbdc8a6ee0f491d77bbb213443fc7113b
     integrity: pinned-sha256
   - section: core
     name: gitleaks
@@ -307,19 +307,19 @@ tools:
     integrity: upstream-checksum
   - section: languages
     name: rust
-    version: 1.100.1
+    version: 1.101.0
     source: rustup
     owner: rustup
     integrity: upstream-checksum
   - section: languages
     name: cargo
-    version: 1.100.1
+    version: 1.101.0
     source: rustup
     owner: rustup
     integrity: rustup
   - section: languages
     name: node
-    version: 26.14.0
+    version: 26.15.1
     source: node-dist
     owner: dotfiles-runtime
     integrity: upstream-checksum
@@ -333,7 +333,7 @@ tools:
     integrity: npm-registry
   - section: languages
     name: typescript
-    version: 7.0.2
+    version: 7.1.2
     source: npm
     owner: npm
     package: typescript
@@ -357,7 +357,7 @@ tools:
     integrity: pinned-sha256
   - section: languages
     name: uv
-    version: 0.13.17
+    version: 0.14.0
     source: github
     owner: dotfiles-binary
     repo: astral-sh/uv
@@ -370,7 +370,7 @@ tools:
     integrity: upstream-checksum
   - section: history
     name: atuin
-    version: 18.26.0
+    version: 18.30.1
     source: github
     owner: dotfiles-binary
     repo: atuinsh/atuin
@@ -383,7 +383,7 @@ tools:
     integrity: upstream-checksum
   - section: editor
     name: neovim
-    version: 0.12.7
+    version: 0.13.0
     source: github
     owner: dotfiles-runtime
     repo: neovim/neovim
@@ -392,12 +392,12 @@ tools:
     asset_template: "nvim-linux-{arch}.tar.gz"
     arch_amd64: x86_64
     arch_arm64: arm64
-    sha256_amd64: bb488a65a18b75c4bf35f128ac91b962eab845ba0e89685f33609b70f6090a12
-    sha256_arm64: 30a7b798b35426f6d3197c6b780f6f3860125c14f8cc12d10df1d43e60aee4eb
+    sha256_amd64: c5729f72f4e1928b5a986237f6b9e0751471724734389c3d6110dab857a805a0
+    sha256_arm64: 2b7008f7f7dbf794b5d9e9a21422d629b4e46df98954b67eca1e0700c21f98b8
     integrity: pinned-sha256
   - section: database
     name: usql
-    version: 0.21.6
+    version: 0.22.2
     source: github
     owner: dotfiles-binary
     repo: xo/usql
@@ -406,8 +406,8 @@ tools:
     asset_template: "usql-{version}-linux-{arch}.tar.bz2"
     arch_amd64: amd64
     arch_arm64: arm64
-    sha256_amd64: b3046140f8f2add0e2afaaa595b824d445e933d400a00d50a1c038760d4ce13c
-    sha256_arm64: 52bb8a1b9d1643ccdb79348d63626b75694d9fd3667b3f62f97f43cf51be0bab
+    sha256_amd64: 85e6c299ef2f5e26265a4633efe837d3b815d45548b26818051b1eee028d2bbe
+    sha256_arm64: b7c30f7c046237935077020ea09b6b596a49f0ee44e48fc6e41e56245eaff115
     integrity: pinned-sha256
   - section: database
     name: iredis
@@ -475,12 +475,12 @@ tools:
     integrity: upstream-checksum
   - section: cloud
     name: aws_cli
-    version: 2.43.4
+    version: 2.44.11
     source: direct
     owner: vendor-installer
     binary: aws
-    sha256_amd64: a654850d234fcb8ed2aecd6a659e0304655e91f3a6a2767fdf714a2406ffd0d0
-    sha256_arm64: 36d5592b1232af449a4e72c971b3e9bff0b508085d1e8216254b0652c35f1e76
+    sha256_amd64: 0a301c0340efc9c099938a41205bd11c29df8e130716497551e6d69a0c41ff4b
+    sha256_arm64: 663700dbba5c4ec99927bf5b05e136d57f58914f5cf19df19837a0b567d5064b
     integrity: pinned-sha256
   - section: cloud
     name: gcloud
@@ -496,7 +496,7 @@ tools:
     integrity: apt-signature
   - section: cloud
     name: cloudflared
-    version: 2026.12.0
+    version: 2026.12.2
     source: github
     owner: vendor-installer
     repo: cloudflare/cloudflared
@@ -505,8 +505,8 @@ tools:
     asset_template: "cloudflared-linux-{arch}.deb"
     arch_amd64: amd64
     arch_arm64: arm64
-    sha256_amd64: 463f9762f77350d19cccfa2e8a518f7d69465af9532ef68427c6d1f740c5417d
-    sha256_arm64: d31aef9629b7cd0157baba418cb56f62ef1100e4fca4509cbb6c84ff392f7efe
+    sha256_amd64: a260a36f2ca67f64f71c8cdfda0e1c7a5c8bc32c6da0bb186f4a3e4481a11ac9
+    sha256_arm64: 4965447dd47f3a30d3a98cc6b2f17e3bdacf2576d7a987a934b38986397caa33
     integrity: pinned-sha256
   - section: cloud
     name: s5cmd
@@ -544,7 +544,7 @@ tools:
     integrity: upstream-checksum
   - section: cloud
     name: helmfile
-    version: 1.8.7
+    version: 1.10.0
     source: github
     owner: dotfiles-binary
     repo: helmfile/helmfile
@@ -596,7 +596,7 @@ tools:
     integrity: upstream-checksum
   - section: cloud
     name: radar
-    version: 1.23.1
+    version: 1.25.1
     source: github
     owner: dotfiles-binary
     repo: skyhook-io/radar
@@ -605,8 +605,8 @@ tools:
     asset_template: "radar_v{version}_linux_{arch}.tar.gz"
     arch_amd64: amd64
     arch_arm64: arm64
-    sha256_amd64: 5b5b37d4c93ce50f33e767fe67dcd0217300c21ee2717fb91caf93eb15fa21d1
-    sha256_arm64: f923346fe9896bad17947641a0e3e699e377684246293fdcee4929d79c44ffc0
+    sha256_amd64: d388c4d10f381031ecf0c458b61187ed285cec4462de9624d31fb7670bcc81b8
+    sha256_arm64: 67a52db52c1ab01c67ac28065ad977fecf491c9ad27b13a9b6e4895d2d94cfbc
     integrity: pinned-sha256
   - section: terminal
     name: kitty
@@ -672,7 +672,7 @@ tools:
     integrity: upstream-checksum
   - section: ai_tools
     name: claude_cli
-    version: 2.1.337
+    version: 2.1.358
     source: npm
     owner: npm
     package: "@anthropic-ai/claude-code"
@@ -706,7 +706,7 @@ tools:
     integrity: npm-registry
   - section: ai_tools
     name: omp
-    version: 19.4.9
+    version: 19.9.1
     source: github
     owner: dotfiles-binary
     repo: can1357/oh-my-pi
@@ -715,12 +715,12 @@ tools:
     asset_template: "omp-linux-{arch}"
     arch_amd64: x64
     arch_arm64: arm64
-    sha256_amd64: c75620e4733fb5d49cb2d0690c50758c2594bce64e6c30604b7adc3e9cb5c156
-    sha256_arm64: 3a7e970e4e258cf9cf2e8e0dcef7551aa1bda78525cbdbd6b04600dc8597af2a
+    sha256_amd64: 5a6c34dd6c44b823592db6e1d01814e6faa1350ca3789dbe800abf4ff6ea6e46
+    sha256_arm64: 6ad67c90cc729bf432d5d9242c2d217c026f56b1929c85dedddc5e66221ebb86
     integrity: pinned-sha256
   - section: ai_tools
     name: bun
-    version: 1.4.5
+    version: 1.5.0
     source: github
     owner: dotfiles-binary
     repo: oven-sh/bun
@@ -729,12 +729,12 @@ tools:
     asset_template: "bun-linux-{arch}.zip"
     arch_amd64: x64-baseline
     arch_arm64: aarch64
-    sha256_amd64: dcb23a18a1c2fff12d57bcef696dbbb42eb67fde29f43816ecb595459a24c463
-    sha256_arm64: 18656a3bf0ea5641f5796ae4213b75255579a70a0fded2f337933785568cdf84
+    sha256_amd64: 95e57eecbe15d4570b0353bad0e9eee33656c8a4e533aee867781adbe2da701d
+    sha256_arm64: 24f0230bcb70747cf48920197a22ba4e057d67636381a3a764b6a77f7062f159
     integrity: pinned-sha256
   - section: ai_tools
     name: graphify
-    version: 0.9.128
+    version: 0.9.139
     source: pypi
     owner: uv
     package: graphifyy
@@ -742,7 +742,7 @@ tools:
     integrity: pypi
   - section: ai_tools
     name: rtk
-    version: 1.3.0
+    version: 1.4.0
     source: github
     owner: dotfiles-binary
     repo: rtk-ai/rtk
@@ -751,16 +751,16 @@ tools:
     asset_template: "rtk-{arch}.tar.gz"
     arch_amd64: x86_64-unknown-linux-musl
     arch_arm64: aarch64-unknown-linux-gnu
-    sha256_amd64: cdef84131115926a1a9c42aa4ec24cdadfac430d757f90424d3c07876aa83163
-    sha256_arm64: 85f401e991136827a447fa0e0441cf85e69d5ef0b2a99d94a825a9fae3b2192b
+    sha256_amd64: de84bd34266d0bcf78b7a33c94e603611ad29df3eacf8cc24cec411466d141c9
+    sha256_arm64: cc57c1abe7d087bbcc161143d77551f1040ca07012d94d934d13f9db4f5c09f6
     integrity: pinned-sha256
   - section: ai_tools
     name: ponytail
-    version: 5.3.3
+    version: 5.4.0
     source: github
     owner: agent-skill
     repo: DietrichGebert/ponytail
-    sha256: a1409db9ef8ba2556aed6aa3766c381cd633c9f2f9d1c4515fec44df5bb446a3
+    sha256: d3652e668653f9afe4ef7659fb392629c2863a8ead9efe69d77eaaadb4952c20
     integrity: pinned-sha256
   - section: ai_tools
     name: caveman
@@ -779,7 +779,7 @@ tools:
     integrity: npm-registry
   - section: media
     name: yt_dlp
-    version: 2026.12.6
+    version: 2026.12.12
     source: uv
     owner: uv
     package: yt-dlp

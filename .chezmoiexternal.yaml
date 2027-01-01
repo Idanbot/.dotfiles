@@ -75,8 +75,8 @@
 
 ".fzf":
   type: archive
-  url: "https://codeload.github.com/junegunn/fzf/tar.gz/refs/tags/v0.75.0"
+  url: "https://codeload.github.com/junegunn/fzf/tar.gz/refs/tags/v0.77.0"
   exact: false
   stripComponents: 1
   checksum:
-    sha256: "165f6e0c1b9ba082346233681e3f1d1374e37f9fd3c1d7b6dfe09659ab893faa"
+    sha256: "80f2bf5b5f26ce39958de421f7c757a4ec1b42c365de037349b0acc101449f12"

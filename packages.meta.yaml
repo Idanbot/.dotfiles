@@ -106,8 +106,8 @@ core:
     arch_arm64: arm64
     binary: gh
     integrity: pinned-sha256
-    sha256_amd64: 1bbab1a7006c882dcfb729ea48dd592958b0a681b38da26692018f941955266d
-    sha256_arm64: b661012cb007e5bb27ddc95946c1a4280d266f93af0c99cae7623b7480b72024
+    sha256_amd64: 09e70fd99387e52be0194131aafbac111d3404970ccc0a936f77654bba5f691e
+    sha256_arm64: 46bb1b078dc84ce817b6a14dc1eeb3e1d7c7e6c16f61a84b73ed8a2f4466df02
     osv_ecosystem: Go
     osv_package: "github.com/cli/cli/v{major}"
   jq:
@@ -245,8 +245,8 @@ core:
     arch_arm64: aarch64
     binary: ast-grep
     integrity: pinned-sha256
-    sha256_amd64: 22803eb0c5bf83164fb7fd76d4721d355ecf0c8466ef47342c1ec7d80897ca47
-    sha256_arm64: 5b44fd68e78744934b359b07badce347d4197ed50b341d50f1f99d056ecedb08
+    sha256_amd64: d45e3e09868fe7feda84a8d3ea507529c651b5a251e4a39b628a4030180b02e1
+    sha256_arm64: f69f77886e2facaf1ef953566f2dc50cbdc8a6ee0f491d77bbb213443fc7113b
     osv_ecosystem: crates.io
     osv_package: ast-grep
   gitleaks:
@@ -352,8 +352,8 @@ editor:
     arch_arm64: arm64
     binary: nvim
     integrity: pinned-sha256
-    sha256_amd64: bb488a65a18b75c4bf35f128ac91b962eab845ba0e89685f33609b70f6090a12
-    sha256_arm64: 30a7b798b35426f6d3197c6b780f6f3860125c14f8cc12d10df1d43e60aee4eb
+    sha256_amd64: c5729f72f4e1928b5a986237f6b9e0751471724734389c3d6110dab857a805a0
+    sha256_arm64: 2b7008f7f7dbf794b5d9e9a21422d629b4e46df98954b67eca1e0700c21f98b8
 
 cloud:
   docker:
@@ -405,8 +405,8 @@ cloud:
     owner: vendor-installer
     binary: aws
     integrity: pinned-sha256
-    sha256_amd64: a654850d234fcb8ed2aecd6a659e0304655e91f3a6a2767fdf714a2406ffd0d0
-    sha256_arm64: 36d5592b1232af449a4e72c971b3e9bff0b508085d1e8216254b0652c35f1e76
+    sha256_amd64: 0a301c0340efc9c099938a41205bd11c29df8e130716497551e6d69a0c41ff4b
+    sha256_arm64: 663700dbba5c4ec99927bf5b05e136d57f58914f5cf19df19837a0b567d5064b
   gcloud:
     source: apt_repo
     owner: apt
@@ -425,8 +425,8 @@ cloud:
     arch_arm64: arm64
     binary: cloudflared
     integrity: pinned-sha256
-    sha256_amd64: 463f9762f77350d19cccfa2e8a518f7d69465af9532ef68427c6d1f740c5417d
-    sha256_arm64: d31aef9629b7cd0157baba418cb56f62ef1100e4fca4509cbb6c84ff392f7efe
+    sha256_amd64: a260a36f2ca67f64f71c8cdfda0e1c7a5c8bc32c6da0bb186f4a3e4481a11ac9
+    sha256_arm64: 4965447dd47f3a30d3a98cc6b2f17e3bdacf2576d7a987a934b38986397caa33
     osv_ecosystem: Go
     osv_package: github.com/cloudflare/cloudflared
   s5cmd:
@@ -523,8 +523,8 @@ cloud:
     arch_arm64: arm64
     binary: kubectl-radar
     integrity: pinned-sha256
-    sha256_amd64: 5b5b37d4c93ce50f33e767fe67dcd0217300c21ee2717fb91caf93eb15fa21d1
-    sha256_arm64: f923346fe9896bad17947641a0e3e699e377684246293fdcee4929d79c44ffc0
+    sha256_amd64: d388c4d10f381031ecf0c458b61187ed285cec4462de9624d31fb7670bcc81b8
+    sha256_arm64: 67a52db52c1ab01c67ac28065ad977fecf491c9ad27b13a9b6e4895d2d94cfbc
     osv_ecosystem: Go
     osv_package: github.com/skyhook-io/radar
 
@@ -539,8 +539,8 @@ database:
     arch_arm64: arm64
     binary: usql
     integrity: pinned-sha256
-    sha256_amd64: b3046140f8f2add0e2afaaa595b824d445e933d400a00d50a1c038760d4ce13c
-    sha256_arm64: 52bb8a1b9d1643ccdb79348d63626b75694d9fd3667b3f62f97f43cf51be0bab
+    sha256_amd64: 85e6c299ef2f5e26265a4633efe837d3b815d45548b26818051b1eee028d2bbe
+    sha256_arm64: b7c30f7c046237935077020ea09b6b596a49f0ee44e48fc6e41e56245eaff115
     osv_ecosystem: Go
     osv_package: github.com/xo/usql
 
@@ -651,8 +651,8 @@ ai_tools:
     arch_amd64: x64
     arch_arm64: arm64
     binary: omp
-    sha256_amd64: c75620e4733fb5d49cb2d0690c50758c2594bce64e6c30604b7adc3e9cb5c156
-    sha256_arm64: 3a7e970e4e258cf9cf2e8e0dcef7551aa1bda78525cbdbd6b04600dc8597af2a
+    sha256_amd64: 5a6c34dd6c44b823592db6e1d01814e6faa1350ca3789dbe800abf4ff6ea6e46
+    sha256_arm64: 6ad67c90cc729bf432d5d9242c2d217c026f56b1929c85dedddc5e66221ebb86
     integrity: pinned-sha256
   bun:
     source: github
@@ -663,8 +663,8 @@ ai_tools:
     arch_amd64: x64-baseline
     arch_arm64: aarch64
     binary: bun
-    sha256_amd64: dcb23a18a1c2fff12d57bcef696dbbb42eb67fde29f43816ecb595459a24c463
-    sha256_arm64: 18656a3bf0ea5641f5796ae4213b75255579a70a0fded2f337933785568cdf84
+    sha256_amd64: 95e57eecbe15d4570b0353bad0e9eee33656c8a4e533aee867781adbe2da701d
+    sha256_arm64: 24f0230bcb70747cf48920197a22ba4e057d67636381a3a764b6a77f7062f159
     integrity: pinned-sha256
     osv_ecosystem: npm
     osv_package: bun
@@ -683,15 +683,15 @@ ai_tools:
     arch_amd64: x86_64-unknown-linux-musl
     arch_arm64: aarch64-unknown-linux-gnu
     binary: rtk
-    sha256_amd64: cdef84131115926a1a9c42aa4ec24cdadfac430d757f90424d3c07876aa83163
-    sha256_arm64: 85f401e991136827a447fa0e0441cf85e69d5ef0b2a99d94a825a9fae3b2192b
+    sha256_amd64: de84bd34266d0bcf78b7a33c94e603611ad29df3eacf8cc24cec411466d141c9
+    sha256_arm64: cc57c1abe7d087bbcc161143d77551f1040ca07012d94d934d13f9db4f5c09f6
     integrity: pinned-sha256
   ponytail:
     source: github
     owner: agent-skill
     repo: DietrichGebert/ponytail
     integrity: pinned-sha256
-    sha256: a1409db9ef8ba2556aed6aa3766c381cd633c9f2f9d1c4515fec44df5bb446a3
+    sha256: d3652e668653f9afe4ef7659fb392629c2863a8ead9efe69d77eaaadb4952c20
   caveman:
     source: github
     owner: agent-skill
